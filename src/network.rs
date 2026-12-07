@@ -66,7 +66,7 @@ impl Changes {
 #[derive(Clone)]
 struct Notify {
     tx: mpsc::SyncSender<Event>,
-    wake: rune::Waker,
+    wake: Arc<dyn Fn() + Send + Sync>,
 }
 impl Notify {
     fn send(&self, e: Event) -> Result<()> {
@@ -79,7 +79,7 @@ impl Notify {
 }
 
 impl Network {
-    pub fn start(dir: PathBuf, doc: Doc, wake: rune::Waker) -> Self {
+    pub fn start(dir: PathBuf, doc: Doc, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
         let (commands, rx) = channel::unbounded_channel();
         let (tx, events) = mpsc::sync_channel(256);
         let notify = Notify { tx, wake };

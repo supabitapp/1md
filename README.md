@@ -1,13 +1,15 @@
 # 1md
 
-A cross-platform desktop app on [Rune](https://github.com/anomalyco/rune), a
-Rust GPU UI toolkit (wgpu + winit), for macOS, Windows, and Linux (X11 and
-Wayland), with native iOS and Android apps. Started from
-[desktop-template](https://github.com/supabitapp/desktop-template).
+1md is a local-first Markdown notebook for macOS, Windows, and Linux. The
+desktop app uses GPUI Kit for editing, SQLite for storage, and iroh to connect
+paired devices. Yrs merges edits made to the same note, including edits made
+while a device is offline.
 
-On desktop, start typing to create a Markdown note. Use **Notes** (⌘K on macOS,
-Ctrl+K elsewhere) to search, pin, or recover a deleted note. **New note** opens
-a blank note. 1md saves edits locally as you type.
+Start typing to create a note. Type `# Trip plan` and press Return to see the
+heading in bold. Move the caret back to the heading to edit its Markdown.
+Use **Find a note** (⌘K on macOS, Ctrl+K elsewhere) to search the notebook,
+pin a note, or recover one from **Recently deleted**. **New note** (⌘N or
+Ctrl+N) opens a blank note. Edits are saved as you type.
 
 To sync two desktops, open **Devices → Copy invitation** on one and paste the
 invitation into **Devices → Join device** on the other. The single-use
@@ -33,34 +35,27 @@ mise run ios          # build the iOS app for the simulator
 mise run android      # build the Android debug APK
 ```
 
-Rune isn't on crates.io; `Cargo.toml` pins one git rev of its `dev` branch.
-Cargo doesn't apply a dependency's `[patch.crates-io]`, so `Cargo.toml`
-repeats Rune's patched crates (winit, wgpu-hal, and others) at the same rev.
-To bump, change every `rev`, compare the `[patch.crates-io]` list with Rune's
-own `Cargo.toml` at that rev, and run `cargo update -p rune`. Bump Rust by
-changing `rust` in `mise.toml`.
+The desktop component library is pinned in `Cargo.toml`. Run `mise exec -- cargo test`
+to exercise the editor and pair two isolated notebooks over iroh. Set
+`ONEMD_DATA_DIR` to choose a separate profile for a second app instance.
 
-Release builds leave out Rune's headless tooling (`--snap` and friends), so
-`mise run snap` renders from a debug build.
-
-On Linux without a GPU, render on Mesa's lavapipe:
-`VK_ICD_FILENAMES=/usr/share/vulkan/icd.d/lvp_icd.json cargo run -- --snap hello.png`.
+Headless snapshots run on macOS and Linux with the `capture` Cargo feature.
+They use a temporary empty notebook unless you specify a profile. Close that
+profile's window before taking the snapshot.
 
 Windows builds link the C runtime statically (`.cargo/config.toml`), so the
 executable runs without the Visual C++ Redistributable.
 
 CI installs the same tools through `jdx/mise-action`, restores the compile
 cache with `jdx/mr-boxington-action` (pushes to `main` save it, pull requests
-only restore), runs `mise run ci` on all three OSes, and uploads each one's
-headless render as an artifact.
+only restore), runs `mise run ci` on all three OSes, and uploads desktop renders from macOS and Linux.
 
-Linux builds link `libxkbcommon` (`libxkbcommon-dev` on Debian/Ubuntu,
-`libxkbcommon` on Arch).
+On Linux, install the [GPUI Kit build dependencies](https://gpui-kit.com/docs/installation).
+Headless rendering also needs a Vulkan driver such as Mesa lavapipe.
 
 ## Mobile
 
-Rune runs on desktop only, so the phone apps are native, the same "Hello,
-world" in Rune's dark theme colors. Nothing is shared with the desktop app.
+The iOS and Android apps are native starter projects.
 
 - `ios/` is a SwiftUI app. [XcodeGen](https://github.com/yonaskolb/XcodeGen)
   generates `OneMD.xcodeproj` from `project.yml`; edit `project.yml`, not

@@ -1,321 +1,416 @@
-use super::{Command, Panel, State, keyboard};
-use pulldown_cmark::{Event, Parser, Tag, TagEnd};
-use rune::{
-    Cx, El, ScrollSpec, Span, Tx, col, el, row, text, text_input,
-    tok::{self, Theme, type_},
+use super::{Command, Panel, State};
+use gpui_kit::{
+    assets::IconName as Glyph,
+    component::{
+        ActiveTheme, Icon, Sizable, TitleBar,
+        button::{Button, ButtonVariants},
+        h_flex,
+        input::{self, Editor, Input},
+        v_flex,
+    },
+    prelude::*,
+    *,
 };
 
-fn title(body: &str) -> &str {
-    body.lines()
+gpui_kit::actions!(notebook, [FindNote, NewNote]);
+pub fn init(cx: &mut App) {
+    let (find, new) = if cfg!(target_os = "macos") {
+        ("cmd-k", "cmd-n")
+    } else {
+        ("ctrl-k", "ctrl-n")
+    };
+    cx.bind_keys([
+        KeyBinding::new(find, FindNote, None),
+        KeyBinding::new(new, NewNote, None),
+    ]);
+}
+
+fn title(source: &str) -> &str {
+    source
+        .lines()
         .map(|l| l.trim().trim_start_matches('#').trim())
-        .find(|l| !l.is_empty())
+        .find(|s| !s.is_empty())
         .unwrap_or("Untitled")
 }
-fn styles(body: &str, t: Theme) -> Vec<Span> {
-    let mut spans = Vec::new();
-    let mut strong = false;
-    let mut emphasis = false;
-    let mut code = false;
-    let mut heading = false;
-    for (event, r) in Parser::new(body).into_offset_iter() {
-        match event {
-            Event::Start(Tag::Heading { .. }) => heading = true,
-            Event::End(TagEnd::Heading(_)) => heading = false,
-            Event::Start(Tag::Strong) => strong = true,
-            Event::End(TagEnd::Strong) => strong = false,
-            Event::Start(Tag::Emphasis) => emphasis = true,
-            Event::End(TagEnd::Emphasis) => emphasis = false,
-            Event::Start(Tag::CodeBlock(_)) => code = true,
-            Event::End(TagEnd::CodeBlock) => code = false,
-            Event::Code(_) => spans.push(Span::new(r.start, r.end).mono().bg(t.card, 1.0)),
-            Event::Text(_) if strong || heading || emphasis || code => {
-                let mut span = Span::new(r.start, r.end);
-                if heading || strong {
-                    span = span.weight(type_::TITLE.weight);
-                }
-                if heading {
-                    span = span.size(type_::TITLE.size * 1.55);
-                }
-                if emphasis {
-                    span = span.italic();
-                }
-                if code {
-                    span = span.mono();
-                }
-                spans.push(span);
-            }
-            _ => {}
+fn tool(id: impl Into<ElementId>, label: &'static str, icon: Glyph) -> Button {
+    Button::new(id)
+        .ghost()
+        .small()
+        .icon(Icon::new(icon))
+        .accessibility_label(label)
+        .tooltip(label)
+}
+
+impl State {
+    fn picker(&self, c: &mut Context<Self>) -> Div {
+        let ids = self.notes(c);
+        let mut rows = v_flex()
+            .id("note-results")
+            .track_scroll(&self.list_scroll)
+            .max_h(px(272.))
+            .overflow_y_scroll()
+            .p_1();
+        if ids.is_empty() {
+            rows = rows.child(
+                div()
+                    .p_3()
+                    .text_sm()
+                    .text_color(c.theme().muted_foreground)
+                    .child(if self.trash {
+                        "No deleted notes"
+                    } else {
+                        "No matching notes"
+                    }),
+            );
         }
-    }
-    spans
-}
-fn button(label: &str, t: Theme, f: impl Fn(&mut State, &mut Tx) + 'static) -> El {
-    row()
-        .key(label)
-        .role("button")
-        .label(label)
-        .px(10.)
-        .h(30.)
-        .radius(6.)
-        .center_y()
-        .hover(t.control_track)
-        .focusable(true)
-        .child(text(label).font(type_::LABEL).color(t.text))
-        .on_press_tx(f)
-}
-fn viewport(key: &str) -> El {
-    col()
-        .key(key)
-        .w_full()
-        .grow(1.)
-        .min_h(0.)
-        .scroll(ScrollSpec {
-            stick_bottom: false,
-        })
-}
-pub fn view(s: &State, cx: &mut Cx<State>) -> El {
-    let t = tok::theme(cx.system_dark());
-    let bar = row()
-        .w_full()
-        .h(46.)
-        .px(16.)
-        .center_y()
-        .gap(4.)
-        .child(button("Notes", t, State::pick))
-        .child(
-            text(title(&s.editor.text))
-                .grow(1.)
-                .truncate()
-                .font(type_::TITLE)
-                .color(t.text_secondary),
-        )
-        .child(button("New note", t, State::new_note))
-        .child(button("Devices", t, |s, tx| {
-            s.panel = Panel::Devices;
-            s.field.replace_text("");
-            tx.focus_when_shown("invitation", false);
-        }));
-    let mut root = col()
-        .w_full()
-        .h_full()
-        .fill(t.bg)
-        .child(bar)
-        .child(el().w_full().h(1.).fill(t.separator));
-    if s.panel != Panel::Devices {
-        let editor = text_input(&s.editor, type_::BODY.lh(23.))
-            .key("editor")
-            .w_full()
-            .min_h(190.)
-            .color(t.text)
-            .label("Markdown note")
-            .placeholder("Start writing…", t.text_secondary)
-            .autofocus()
-            .spans(styles(&s.editor.text, t))
-            .on_edit(|s: &mut State| &mut s.editor)
-            .on_input_key(keyboard)
-            .on_submit(|s: &mut State, _| {
-                s.editor.insert("\n");
-                s.edit();
-            })
-            .on_input_change(|s: &mut State, _| s.edit());
-        root =
-            root.child(viewport("note-scroll").child(col().w_full().px(32.).py(26.).child(editor)));
-    }
-    match s.panel {
-        Panel::Editor => {}
-        Panel::Notes => {
-            let field = text_input(&s.field, type_::BODY)
-                .key("query")
-                .single_line()
-                .w_full()
-                .padding(12.)
-                .radius(6.)
-                .fill(t.card)
-                .color(t.text)
-                .placeholder("Search notes…", t.text_secondary)
-                .label("Search notes")
-                .on_edit(|s: &mut State| &mut s.field)
-                .on_input_key(keyboard)
-                .on_input_change(|s: &mut State, _| s.selection = 0)
-                .on_submit(|s: &mut State, tx| {
-                    if let Some(id) = s.notes().get(s.selection) {
-                        s.activate(id.clone(), tx);
-                    }
-                });
-            let mut list = col().w_full().gap(3.);
-            let notes = s.notes();
-            if notes.is_empty() {
-                let message = if !s.field.text.is_empty() {
-                    "No matching notes"
-                } else if s.trash {
-                    "No deleted notes"
-                } else {
-                    "No notes yet"
-                };
-                list = list.child(
-                    text(message)
-                        .padding(12.)
-                        .font(type_::BODY)
-                        .color(t.text_secondary),
-                );
-            }
-            for (i, id) in notes.into_iter().enumerate() {
-                let body = s.book.content(&id);
-                let open = id.clone();
-                let pin = id.clone();
-                let mut line = row()
-                    .key(format!("row-{id}"))
-                    .w_full()
-                    .px(8.)
-                    .center_y()
-                    .radius(6.);
-                if i == s.selection {
-                    line = line.fill(t.card);
-                }
-                line = line.child(
-                    col()
-                        .grow(1.)
-                        .min_w(0.)
-                        .py(8.)
-                        .gap(3.)
-                        .role("button")
-                        .child(
-                            text(title(&body))
-                                .truncate()
-                                .font(type_::TITLE)
-                                .color(t.text),
-                        )
-                        .child(
-                            text(format!("{} characters", body.chars().count()))
-                                .font(type_::LABEL)
-                                .color(t.text_secondary),
-                        )
-                        .on_press_tx(move |s: &mut State, tx| s.activate(open.clone(), tx)),
-                );
-                if s.trash {
-                    line = line.child(button("Restore", t, move |s, tx| {
-                        s.activate(id.clone(), tx)
-                    }));
-                } else {
-                    let pinned = s.book.flag("pins", &id);
-                    line = line
-                        .child(button(
-                            if pinned { "Unpin" } else { "Pin" },
-                            t,
-                            move |s, _| {
-                                s.book.set_flag("pins", &pin, !pinned);
-                                s.save();
-                            },
-                        ))
-                        .child(button("Trash", t, move |s, _| {
-                            s.book.set_flag("trash", &id, true);
-                            if s.active == id {
-                                s.select(String::new());
-                                s.panel = Panel::Notes;
-                            }
-                            s.save();
-                        }));
-                }
-                list = list.child(line);
-            }
-            let picker = col()
-                .key("picker")
-                .role("dialog")
-                .label("Notes")
-                .w_full()
-                .max_w(460.)
-                .h_full()
-                .max_h(350.)
-                .radius(12.)
-                .border(1., t.card_border)
-                .shadow(8., 28., t.shadow)
-                .fill(t.bg)
-                .modal_tx(true, |s: &mut State, tx| {
-                    s.panel = Panel::Editor;
-                    tx.focus_when_shown("editor", false);
-                })
-                .child(col().w_full().px(12.).py(10.).child(field))
-                .child(viewport("notes-scroll").child(col().w_full().px(12.).child(list)))
+        for (i, id) in ids.into_iter().enumerate() {
+            let body = self.book.content(&id);
+            let pinned = self.book.flag("pins", &id);
+            let open = id.clone();
+            let pin = id.clone();
+            let remove = id;
+            let mut line = h_flex()
+                .id(("note", i))
+                .px_2()
+                .gap_1()
+                .rounded_md()
+                .when(self.selection == i, |d| d.bg(c.theme().accent))
+                .hover(|d| d.bg(c.theme().accent))
                 .child(
-                    row()
-                        .px(20.)
-                        .child(button(
-                            if s.trash {
+                    v_flex()
+                        .id(("open", i))
+                        .role(Role::Button)
+                        .aria_label(title(&body).to_owned())
+                        .min_w_0()
+                        .flex_1()
+                        .py_2()
+                        .cursor_pointer()
+                        .child(
+                            div()
+                                .truncate()
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(title(&body).to_owned()),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(c.theme().muted_foreground)
+                                .child(format!("{} characters", body.chars().count())),
+                        )
+                        .on_click(c.listener(move |s, _, w, c| s.activate(open.clone(), w, c))),
+                );
+            if self.trash {
+                line = line.child(
+                    tool(("restore", i), "Restore", Glyph::RotateCcw)
+                        .on_click(c.listener(move |s, _, w, c| s.activate(remove.clone(), w, c))),
+                );
+            } else {
+                line = line
+                    .child(
+                        tool(
+                            ("pin", i),
+                            if pinned { "Unpin" } else { "Pin" },
+                            if pinned { Glyph::PinOff } else { Glyph::Pin },
+                        )
+                        .on_click(c.listener(move |s, _, _, c| {
+                            s.book.set_flag("pins", &pin, !pinned);
+                            s.save();
+                            c.notify();
+                        })),
+                    )
+                    .child(
+                        tool(("trash", i), "Move to trash", Glyph::Trash).on_click(c.listener(
+                            move |s, _, w, c| {
+                                s.book.set_flag("trash", &remove, true);
+                                s.save();
+                                if s.active == remove {
+                                    s.select(s.recent(), w, c);
+                                    s.show(Panel::Notes, w, c);
+                                }
+                                s.selection = 0;
+                                c.notify();
+                            },
+                        )),
+                    );
+            }
+            rows = rows.child(line);
+        }
+        v_flex()
+            .child(
+                h_flex()
+                    .px_3()
+                    .gap_2()
+                    .border_b_1()
+                    .border_color(c.theme().border)
+                    .child(
+                        Icon::new(Glyph::Search)
+                            .small()
+                            .text_color(c.theme().muted_foreground),
+                    )
+                    .child(
+                        Input::new(&self.field)
+                            .aria_label("Search notes")
+                            .appearance(false)
+                            .bordered(false),
+                    ),
+            )
+            .child(rows)
+            .child(
+                h_flex()
+                    .justify_between()
+                    .border_t_1()
+                    .border_color(c.theme().border)
+                    .p_1()
+                    .child(
+                        Button::new("deleted")
+                            .ghost()
+                            .small()
+                            .label(if self.trash {
                                 "All notes"
                             } else {
                                 "Recently deleted"
-                            },
-                            t,
-                            |s, _| {
+                            })
+                            .on_click(c.listener(|s, _, _, c| {
                                 s.trash = !s.trash;
                                 s.selection = 0;
-                            },
-                        ))
-                        .child(el().grow(1.))
-                        .child(button("New note", t, State::new_note)),
-                );
-            root = root.child(
-                el().pin(Some(0.), Some(0.), Some(0.), Some(0.))
-                    .padding(24.)
-                    .center()
-                    .fill(t.shadow_soft)
-                    .child(picker),
-            );
+                                c.notify();
+                            })),
+                    )
+                    .child(
+                        tool("create-note", "New note", Glyph::Plus)
+                            .on_click(c.listener(|s, _, w, c| s.create(w, c))),
+                    ),
+            )
+    }
+    fn devices(&self, c: &mut Context<Self>) -> Div {
+        v_flex()
+            .p_5()
+            .gap_3()
+            .child(
+                h_flex()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_lg()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Pair a device"),
+                    )
+                    .child(
+                        tool("dismiss", "Close", Glyph::X)
+                            .on_click(c.listener(|s, _, w, c| s.show(Panel::Editor, w, c))),
+                    ),
+            )
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(c.theme().muted_foreground)
+                    .child("Copy an invitation to your other desktop to sync both notebooks."),
+            )
+            .child(
+                Button::new("invite")
+                    .outline()
+                    .label("Copy invitation")
+                    .on_click(c.listener(|s, _, _, _| s.command(Command::Invite))),
+            )
+            .child(Input::new(&self.field).aria_label("Invitation"))
+            .child(
+                Button::new("join")
+                    .primary()
+                    .label("Join device")
+                    .on_click(c.listener(|s, _, w, c| s.join(w, c))),
+            )
+            .child(
+                div()
+                    .text_xs()
+                    .text_color(c.theme().muted_foreground)
+                    .child(self.status.clone()),
+            )
+    }
+    fn join(&mut self, w: &mut Window, c: &mut Context<Self>) {
+        let code = self.field.read(c).value().to_string();
+        if code.trim().is_empty() {
+            return;
         }
-        Panel::Devices => {
-            root = root.child(
-                col()
-                    .grow(1.)
-                    .w_full()
-                    .padding(26.)
-                    .gap(12.)
-                    .child(text("Pair a device").font(type_::TITLE).color(t.text))
-                    .child(
-                        text("Copy an invitation to another desktop to sync both notebooks.")
-                            .color(t.text_secondary)
-                            .wrap(),
-                    )
-                    .child(button("Copy invitation", t, |s, _| {
-                        s.command(Command::Invite)
-                    }))
-                    .child(
-                        text_input(&s.field, type_::BODY)
-                            .key("invitation")
-                            .single_line()
-                            .padding(10.)
-                            .fill(t.card)
-                            .w_full()
-                            .color(t.text)
-                            .label("Invitation")
-                            .placeholder("Paste an invitation", t.text_secondary)
-                            .on_edit(|s: &mut State| &mut s.field),
-                    )
-                    .child(button("Join device", t, |s, _| {
-                        let value = s.field.text.clone();
-                        s.field.replace_text("");
-                        s.status = "Connecting…".into();
-                        s.command(Command::Join(value));
-                    })),
-            );
+        self.field.update(c, |e, c| e.set_value("", w, c));
+        self.status = "Connecting…".into();
+        self.command(Command::Join(code));
+        c.notify();
+    }
+    fn navigate(&mut self, down: bool, c: &mut Context<Self>) {
+        if self.panel != Panel::Notes {
+            c.propagate();
+            return;
+        }
+        c.stop_propagation();
+        let n = self.notes(c).len();
+        self.selection = if down {
+            (self.selection + 1).min(n.saturating_sub(1))
+        } else {
+            self.selection.saturating_sub(1)
+        };
+        self.list_scroll.scroll_to_item(self.selection);
+        c.notify();
+    }
+    fn copy_markdown(&mut self, cut: bool, w: &mut Window, c: &mut Context<Self>) {
+        let selection = self.editor.read(c).selected_range();
+        if self.panel != Panel::Editor || selection.is_empty() || self.composing(w, c) {
+            c.propagate();
+            return;
+        }
+        let range = self.markdown.source_range(selection);
+        c.stop_propagation();
+        c.write_to_clipboard(ClipboardItem::new_string(
+            self.markdown.source[range.clone()].to_owned(),
+        ));
+        if cut {
+            let mut text = self.markdown.source.clone();
+            let caret = range.start;
+            text.replace_range(range, "");
+            self.book
+                .edit(&self.active, &self.markdown.source, &text, caret);
+            self.save();
+            self.present(text, [caret; 2], w, c);
         }
     }
-    root.child(
-        row()
-            .w_full()
-            .px(20.)
-            .h(34.)
-            .center_y()
+    fn history(&mut self, redo: bool, w: &mut Window, c: &mut Context<Self>) {
+        if self.panel != Panel::Editor || self.composing(w, c) {
+            c.propagate();
+            return;
+        }
+        c.stop_propagation();
+        if let Err(e) = self.apply(w, c, |s| {
+            if redo {
+                s.undo.redo_blocking();
+            } else {
+                s.undo.undo_blocking();
+            }
+            Ok(())
+        }) {
+            self.status = e.to_string();
+        }
+    }
+}
+impl Render for State {
+    fn render(&mut self, _: &mut Window, c: &mut Context<Self>) -> impl IntoElement {
+        let toolbar = TitleBar::new().child(
+            h_flex()
+                .w_full()
+                .gap_1()
+                .pr_2()
+                .child(
+                    div()
+                        .flex_1()
+                        .truncate()
+                        .text_sm()
+                        .text_color(c.theme().muted_foreground)
+                        .child(title(&self.markdown.source).to_owned()),
+                )
+                .child(
+                    tool("notes", "Find a note", Glyph::Search)
+                        .on_click(c.listener(|s, _, w, c| s.show(Panel::Notes, w, c))),
+                )
+                .child(
+                    tool("new", "New note", Glyph::Plus)
+                        .on_click(c.listener(|s, _, w, c| s.create(w, c))),
+                )
+                .child(
+                    tool("devices", "Devices", Glyph::MonitorSmartphone)
+                        .on_click(c.listener(|s, _, w, c| s.show(Panel::Devices, w, c))),
+                ),
+        );
+        let editor = Editor::new(&self.editor)
+            .aria_label("Markdown note")
+            .appearance(false)
+            .bordered(false)
+            .font_family(c.theme().font_family.clone())
+            .text_size(px(18.))
+            .line_height(px(29.))
+            .h_full();
+        let mut root = v_flex()
+            .size_full()
+            .relative()
+            .bg(c.theme().background)
+            .text_color(c.theme().foreground)
+            .on_action(c.listener(|s, _: &FindNote, w, c| s.show(Panel::Notes, w, c)))
+            .on_action(c.listener(|s, _: &NewNote, w, c| s.create(w, c)))
+            .capture_action(c.listener(|s, _: &input::Copy, w, c| s.copy_markdown(false, w, c)))
+            .capture_action(c.listener(|s, _: &input::Cut, w, c| s.copy_markdown(true, w, c)))
+            .capture_action(c.listener(|s, _: &input::Undo, w, c| s.history(false, w, c)))
+            .capture_action(c.listener(|s, _: &input::Redo, w, c| s.history(true, w, c)))
+            .capture_action(c.listener(|s, _: &input::MoveDown, _, c| s.navigate(true, c)))
+            .capture_action(c.listener(|s, _: &input::MoveUp, _, c| s.navigate(false, c)))
+            .capture_action(c.listener(|s, _: &input::Enter, w, c| match s.panel {
+                Panel::Notes => {
+                    c.stop_propagation();
+                    if let Some(id) = s.notes(c).get(s.selection) {
+                        s.activate(id.clone(), w, c);
+                    }
+                }
+                Panel::Devices => {
+                    c.stop_propagation();
+                    s.join(w, c);
+                }
+                _ => c.propagate(),
+            }))
+            .capture_action(c.listener(|s, _: &input::Escape, w, c| {
+                if s.panel == Panel::Editor {
+                    c.propagate();
+                } else {
+                    c.stop_propagation();
+                    s.show(Panel::Editor, w, c);
+                }
+            }))
+            .child(toolbar)
+            .child(div().flex_1().min_h_0().px_6().pt_5().child(editor))
             .child(
-                text(s.save_error.as_ref().unwrap_or(&s.status))
-                    .font(type_::LABEL)
-                    .color(t.text_secondary),
-            )
-            .child(el().grow(1.))
-            .children((s.panel == Panel::Devices).then(|| {
-                button("Done", t, |s, tx| {
-                    s.panel = Panel::Editor;
-                    tx.focus_when_shown("editor", false);
-                })
-            })),
-    )
+                h_flex()
+                    .justify_between()
+                    .px_5()
+                    .pb_2()
+                    .text_xs()
+                    .text_color(c.theme().muted_foreground)
+                    .child(self.save_error.as_ref().unwrap_or(&self.status).clone())
+                    .child(format!(
+                        "{} characters",
+                        self.markdown.source.chars().count()
+                    )),
+            );
+        if self.panel != Panel::Editor {
+            let content = if self.panel == Panel::Notes {
+                self.picker(c)
+            } else {
+                self.devices(c)
+            };
+            root = root.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        div()
+                            .id("backdrop")
+                            .absolute()
+                            .inset_0()
+                            .bg(c.theme().background.opacity(0.55))
+                            .on_click(c.listener(|s, _, w, c| s.show(Panel::Editor, w, c))),
+                    )
+                    .child(
+                        div()
+                            .relative()
+                            .w_4_5()
+                            .max_w(px(450.))
+                            .rounded_xl()
+                            .shadow_xl()
+                            .border_1()
+                            .border_color(c.theme().border)
+                            .bg(c.theme().popover)
+                            .child(content),
+                    ),
+            );
+        }
+        root
+    }
 }

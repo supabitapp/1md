@@ -1,14 +1,25 @@
+extern crate gpui_kit as gpui;
 mod book;
+mod markdown;
 mod network;
 mod view;
-use anyhow::{Context, Result};
+
 use book::Book;
+use gpui_kit::{
+    App, AppContext, Bounds, ClipboardItem, Context, Entity, EntityInputHandler, Focusable,
+    ScrollHandle, Subscription, Window, WindowBounds, WindowOptions,
+    component::{
+        TitleBar,
+        input::{EditorState, InputState},
+    },
+    px, size,
+};
+use markdown::Markdown;
 use network::{Command, Event, Network};
-use rune::{AppSpec, Key, KeyEvent, TextEdit, Tx};
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc, time::Duration};
 use yrs::{Assoc, IndexedSequence, Transact, UndoManager, Update, updates::decoder::Decode};
 
-#[derive(PartialEq)]
+#[derive(Clone, Copy, PartialEq)]
 enum Panel {
     Editor,
     Notes,
@@ -17,94 +28,283 @@ enum Panel {
 struct State {
     book: Book,
     active: String,
-    editor: TextEdit,
+    editor: Entity<EditorState>,
+    markdown: Markdown,
     undo: UndoManager,
+    decorations: gpui::component::input::TextDecorationCollection,
     network: Option<Network>,
     status: String,
     save_error: Option<String>,
     panel: Panel,
-    field: TextEdit,
+    field: Entity<InputState>,
     trash: bool,
     selection: usize,
+    list_scroll: ScrollHandle,
+    caret_line: usize,
+    _subscriptions: Vec<Subscription>,
 }
-
 impl State {
-    fn open(dir: PathBuf) -> Result<Self> {
-        let book = Book::open(dir)?;
-        let id = book
-            .ids()
-            .into_iter()
-            .filter(|id| !book.flag("trash", id))
-            .max_by_key(|id| book.recency(id))
-            .unwrap_or_default();
-        let mut state = Self {
+    fn new(book: Book, online: bool, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        let editor = cx.new(|cx| {
+            EditorState::new(window, cx)
+                .soft_wrap(true)
+                .line_number(false)
+                .smart_indent(false)
+                .folding(false)
+                .indent_guides(false)
+                .placeholder("Start writing…")
+        });
+        let decorations = editor.update(cx, |e, c| e.create_decorations_collection(vec![], c));
+        let field = cx.new(|cx| InputState::new(window, cx));
+        let subscriptions = vec![
+            cx.observe_in(&editor, window, |s, _, w, c| {
+                s.read_editor(w, c);
+                s.receive(w, c);
+            }),
+            cx.subscribe_in(
+                &field,
+                window,
+                |s, _, _: &gpui::component::input::InputEvent, _, cx| {
+                    s.selection = 0;
+                    s.list_scroll.scroll_to_item(0);
+                    cx.notify();
+                },
+            ),
+        ];
+        let network = online.then(|| {
+            let (wake, rx) = async_channel::bounded(1);
+            cx.spawn_in(window, async move |view, cx| {
+                while rx.recv().await.is_ok() {
+                    if view.update_in(cx, |s, w, c| s.receive(w, c)).is_err() {
+                        break;
+                    }
+                }
+            })
+            .detach();
+            Network::start(
+                book.dir.clone(),
+                book.doc.clone(),
+                Arc::new(move || {
+                    let _ = wake.try_send(());
+                }),
+            )
+        });
+        let mut s = Self {
+            decorations,
             book,
             active: String::new(),
-            editor: TextEdit::new(""),
+            editor,
+            markdown: Markdown::default(),
             undo: UndoManager::new(),
-            network: None,
+            network,
             status: "On this device".into(),
             save_error: None,
             panel: Panel::Editor,
-            field: TextEdit::new(""),
+            field,
             trash: false,
             selection: 0,
+            list_scroll: ScrollHandle::new(),
+            caret_line: 0,
+            _subscriptions: subscriptions,
         };
-        state.select(id);
-        Ok(state)
+        s.select(s.recent(), window, cx);
+        s
     }
-    fn select(&mut self, id: String) {
+    fn recent(&self) -> String {
+        self.book
+            .ids()
+            .into_iter()
+            .filter(|id| !self.book.flag("trash", id))
+            .max_by_key(|id| self.book.recency(id))
+            .unwrap_or_default()
+    }
+    fn track(&mut self, id: String) {
         self.active = id;
         self.undo = UndoManager::new();
-        let value = if self.active.is_empty() {
-            String::new()
-        } else {
+        if !self.active.is_empty() {
             self.undo
                 .expand_scope(&self.book.doc, &self.book.body(&self.active));
             self.undo.include_origin("typing");
             if let Err(e) = self.book.visit(&self.active) {
                 self.status = e.to_string();
             }
+        }
+    }
+    fn select(&mut self, id: String, w: &mut Window, c: &mut Context<Self>) {
+        self.track(id);
+        let text = if self.active.is_empty() {
+            String::new()
+        } else {
             self.book.content(&self.active)
         };
-        self.editor.replace_text(value);
-        self.panel = Panel::Editor;
+        let end = text.len();
+        self.present(text, [end; 2], w, c);
+        self.show(Panel::Editor, w, c);
     }
-    fn new_note(&mut self, tx: &mut Tx) {
-        self.select(self.book.create());
-        self.save();
-        tx.focus_when_shown("editor", false);
-    }
-    fn edit(&mut self) {
-        if self.active.is_empty() {
-            if self.editor.text.is_empty() {
-                return;
+    fn present(&mut self, text: String, pos: [usize; 2], w: &mut Window, c: &mut Context<Self>) {
+        self.caret_line = text[..pos[1]].rfind('\n').map_or(0, |v| v + 1);
+        let mut doc = Markdown::new(text, pos[1]);
+        let [a, b] = pos.map(|p| doc.visible(p));
+        self.editor.update(c, |input, c| {
+            if input.value().as_ref() != doc.text {
+                let scroll = input.scroll_offset();
+                input.set_value(doc.text.clone(), w, c);
+                input.set_selected_range_with_direction(a.min(b)..a.max(b), a > b, c);
+                input.set_scroll_offset(scroll, c);
+            } else if input.selected_range() != (a.min(b)..a.max(b))
+                || input.is_selection_reversed() != (a > b)
+            {
+                input.set_selected_range_with_direction(a.min(b)..a.max(b), a > b, c);
             }
-            let draft = self.editor.clone();
-            self.select(self.book.create());
-            self.editor = draft;
+        });
+        self.decorations
+            .set(std::mem::take(&mut doc.decorations), c);
+        self.markdown = doc;
+        c.notify();
+    }
+    fn positions(&self, c: &App) -> [usize; 2] {
+        let e = self.editor.read(c);
+        let r = e.selected_range();
+        if e.is_selection_reversed() {
+            [r.end, r.start]
+        } else {
+            [r.start, r.end]
         }
-        let old = self.book.content(&self.active);
-        self.book
-            .edit(&self.active, &old, &self.editor.text, self.editor.focus);
-        self.save();
+    }
+    fn composing(&self, w: &mut Window, c: &mut Context<Self>) -> bool {
+        self.editor
+            .update(c, |e, c| e.marked_text_range(w, c).is_some())
+    }
+    fn read_editor(&mut self, w: &mut Window, c: &mut Context<Self>) {
+        if self.composing(w, c) {
+            return;
+        }
+        let value = self.editor.read(c).value();
+        let pos = self.positions(c);
+        if value.as_ref() != self.markdown.text {
+            let (text, pos) = self.markdown.edited(&value, pos);
+            if self.active.is_empty() {
+                self.track(self.book.create());
+            }
+            self.book
+                .edit(&self.active, &self.markdown.source, &text, pos[1]);
+            self.save();
+            self.present(text, pos, w, c);
+        } else {
+            let pos = pos.map(|p| self.markdown.original(p));
+            if self.markdown.source[..pos[1]]
+                .rfind('\n')
+                .map_or(0, |v| v + 1)
+                != self.caret_line
+            {
+                self.present(self.markdown.source.clone(), pos, w, c);
+            }
+        }
     }
     fn save(&mut self) {
         match self.book.save() {
             Err(e) => self.save_error = Some(format!("Could not save · {e}")),
             Ok(updates) => {
                 self.save_error = None;
+                if !updates.is_empty() {
+                    self.status = "Saved on this device".into();
+                }
                 if let Some(n) = &self.network {
-                    for update in updates {
-                        n.changes.publish(update);
-                        self.status = "Saved on this device".into();
+                    for u in updates {
+                        n.changes.publish(u);
                     }
                 }
             }
         }
     }
-    fn notes(&self) -> Vec<String> {
-        let query = self.field.text.to_lowercase();
+    fn apply(
+        &mut self,
+        w: &mut Window,
+        c: &mut Context<Self>,
+        change: impl FnOnce(&mut Self) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        self.read_editor(w, c);
+        let doc = self.book.doc.clone();
+        let body = self.book.body(&self.active);
+        let anchors = {
+            let t = doc.transact();
+            self.positions(c)
+                .map(|p| body.sticky_index(&t, self.markdown.original(p) as u32, Assoc::Before))
+        };
+        change(self)?;
+        if self.active.is_empty() || self.book.flag("trash", &self.active) {
+            self.track(self.recent());
+            let value = self.book.content(&self.active);
+            self.present(value, [0; 2], w, c);
+        } else {
+            let text = self.book.content(&self.active);
+            if self.markdown.source != text {
+                let pos = {
+                    let t = doc.transact();
+                    anchors.map(|p| {
+                        p.and_then(|v| v.get_offset(&t))
+                            .map_or(0, |v| v.index as usize)
+                    })
+                };
+                self.present(text, pos, w, c);
+            }
+        }
+        self.save();
+        c.notify();
+        Ok(())
+    }
+    fn receive(&mut self, w: &mut Window, c: &mut Context<Self>) {
+        if self.composing(w, c) {
+            return;
+        }
+        while let Some(e) = self.network.as_ref().and_then(|n| n.events.try_recv().ok()) {
+            match e {
+                Event::Invitation(code) => {
+                    c.write_to_clipboard(ClipboardItem::new_string(code.clone()));
+                    c.spawn(async move |_, c| {
+                        c.background_executor()
+                            .timer(Duration::from_secs(300))
+                            .await;
+                        c.update(|c| {
+                            if c.read_from_clipboard().and_then(|i| i.text()).as_deref()
+                                == Some(&code)
+                            {
+                                c.write_to_clipboard(ClipboardItem::new_string(String::new()));
+                            }
+                        });
+                    })
+                    .detach();
+                    self.status = "Invitation copied · expires in 5 minutes".into();
+                }
+                Event::Status(v) => self.status = v,
+                Event::Synced(rev) => {
+                    if self
+                        .network
+                        .as_ref()
+                        .is_some_and(|n| n.changes.revision() == rev)
+                    {
+                        self.status = "Synced to paired device".into();
+                    }
+                }
+                Event::Update(bytes, done) => {
+                    if let Err(e) = self.apply(w, c, |s| {
+                        s.book
+                            .doc
+                            .transact_mut_with("remote")
+                            .apply_update(Update::decode_v1(&bytes)?)?;
+                        Ok(())
+                    }) {
+                        self.status = format!("Sync error · {e}");
+                    } else if self.save_error.is_none() {
+                        let _ = done.send(());
+                    }
+                }
+            }
+            c.notify();
+        }
+    }
+    fn notes(&self, c: &App) -> Vec<String> {
+        let query = self.field.read(c).value().to_lowercase();
         let mut ids = self.book.ids();
         ids.retain(|id| {
             self.book.flag("trash", id) == self.trash
@@ -119,169 +319,121 @@ impl State {
         });
         ids
     }
-    fn pick(&mut self, tx: &mut Tx) {
-        self.panel = Panel::Notes;
-        self.trash = false;
+    fn show(&mut self, p: Panel, w: &mut Window, c: &mut Context<Self>) {
+        self.panel = p;
         self.selection = 0;
-        self.field.replace_text("");
-        tx.focus_when_shown("query", false);
+        self.trash = false;
+        if p == Panel::Editor {
+            self.editor.focus_handle(c).focus(w, c);
+        } else {
+            self.field.update(c, |e, c| {
+                e.set_value("", w, c);
+                e.set_placeholder(
+                    if p == Panel::Notes {
+                        "Search notes…"
+                    } else {
+                        "Paste an invitation"
+                    },
+                    w,
+                    c,
+                );
+            });
+            self.field.focus_handle(c).focus(w, c);
+        }
+        c.notify();
     }
-    fn activate(&mut self, id: String, tx: &mut Tx) {
+    fn create(&mut self, w: &mut Window, c: &mut Context<Self>) {
+        self.select(self.book.create(), w, c);
+        self.save();
+    }
+    fn activate(&mut self, id: String, w: &mut Window, c: &mut Context<Self>) {
         if self.trash {
             self.book.set_flag("trash", &id, false);
             self.save();
         }
-        self.select(id);
-        tx.focus_when_shown("editor", false);
+        self.select(id, w, c);
     }
-    fn command(&mut self, c: Command) {
+    fn command(&mut self, cmd: Command) {
         if self
             .network
             .as_ref()
-            .is_none_or(|n| n.commands.send(c).is_err())
+            .is_none_or(|n| n.commands.send(cmd).is_err())
         {
             self.status = "Sync unavailable".into();
         }
     }
-    fn apply(&mut self, change: impl FnOnce(&mut Self) -> Result<()>) -> Result<()> {
-        let doc = self.book.doc.clone();
-        let body = self.book.body(&self.active);
-        let positions = {
-            let t = doc.transact();
-            [self.editor.anchor, self.editor.focus]
-                .map(|p| body.sticky_index(&t, p as u32, Assoc::Before))
-        };
-        change(self)?;
-        if self.active.is_empty() || self.book.flag("trash", &self.active) {
-            let id = self
-                .book
-                .ids()
-                .into_iter()
-                .filter(|id| !self.book.flag("trash", id))
-                .max_by_key(|id| self.book.recency(id))
-                .unwrap_or_default();
-            let panel = std::mem::replace(&mut self.panel, Panel::Editor);
-            self.select(id);
-            self.panel = panel;
-        } else {
-            let new = self.book.content(&self.active);
-            if new != self.editor.text {
-                let t = doc.transact();
-                let [a, b] = positions.map(|p| {
-                    p.and_then(|v| v.get_offset(&t))
-                        .map_or(0, |v| v.index as usize)
-                });
-                self.editor.replace_text(new);
-                self.editor.set_selection(a, b);
-            }
-        }
-        self.save();
-        Ok(())
+}
+fn options(cx: &App) -> WindowOptions {
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+            None,
+            size(px(720.), px(520.)),
+            cx,
+        ))),
+        window_min_size: Some(size(px(390.), px(300.))),
+        ..TitleBar::window_options()
     }
 }
-fn keyboard(s: &mut State, k: &KeyEvent, tx: &mut Tx) -> bool {
-    if k.is_command('k') {
-        s.pick(tx);
-    } else if k.is_command('n') {
-        s.new_note(tx);
-    } else if s.panel == Panel::Editor && (k.is_command('z') || k.is_command('y')) {
-        let _ = s.apply(|s| {
-            if k.mods.shift || k.is_command('y') {
-                s.undo.redo_blocking();
-            } else {
-                s.undo.undo_blocking();
+fn main() -> anyhow::Result<()> {
+    let profile = std::env::var_os("ONEMD_DATA_DIR").map(PathBuf::from);
+    #[cfg(feature = "capture")]
+    if let Some(path) = std::env::args().skip_while(|s| s != "--snap").nth(1) {
+        let temporary = tempfile::tempdir()?;
+        return snapshot(
+            Book::open(profile.unwrap_or_else(|| temporary.path().into()))?,
+            path,
+        );
+    }
+    let dir = profile
+        .or_else(|| dirs::data_local_dir().map(|p| p.join("1md")))
+        .ok_or_else(|| anyhow::anyhow!("Missing data directory"))?;
+    let book = Book::open(dir)?;
+    gpui_kit::application()
+        .with_assets(gpui_kit::assets::AllAssets)
+        .run(move |cx| {
+            gpui_kit::init(cx);
+            view::init(cx);
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+            if let Err(e) = gpui_kit::open_window(options(cx), cx, |w, c| {
+                w.set_window_title("1md");
+                c.new(|cx| State::new(book, true, w, cx))
+            }) {
+                eprintln!("Could not open 1md: {e}");
+                cx.quit();
             }
-            Ok(())
+            cx.activate(true);
         });
-    } else if s.panel != Panel::Editor && k.key == Key::Escape {
-        s.panel = Panel::Editor;
-        tx.focus_when_shown("editor", false);
-    } else if s.panel == Panel::Notes && matches!(k.key, Key::Down | Key::Up | Key::Enter) {
-        let ids = s.notes();
-        match k.key {
-            Key::Up => s.selection = s.selection.saturating_sub(1),
-            Key::Down => s.selection = (s.selection + 1).min(ids.len().saturating_sub(1)),
-            _ => {
-                if let Some(id) = ids.get(s.selection) {
-                    s.activate(id.clone(), tx)
-                }
-            }
-        }
-        if let Some(id) = ids.get(s.selection) {
-            tx.scroll_into_view(format!("row-{id}"));
-        }
-    } else {
-        return false;
-    }
-    true
+    Ok(())
 }
-fn poll(s: &mut State, _: f64, tx: &mut Tx) -> bool {
-    if s.editor.is_composing() {
-        return false;
-    }
-    let mut changed = false;
-    while let Some(e) = s.network.as_ref().and_then(|n| n.events.try_recv().ok()) {
-        changed = true;
-        match e {
-            Event::Status(v) => s.status = v,
-            Event::Invitation(v) => {
-                tx.copy_secret(v, std::time::Duration::from_secs(300));
-                s.status = "Invitation copied · expires in 5 minutes".into();
-            }
-            Event::Synced(revision) => {
-                if s.network
-                    .as_ref()
-                    .is_some_and(|n| n.changes.revision() == revision)
-                {
-                    s.status = "Synced to paired device".into();
-                }
-            }
-            Event::Update(bytes, done) => {
-                if let Err(e) = s.apply(|s| {
-                    s.book
-                        .doc
-                        .transact_mut_with("remote")
-                        .apply_update(Update::decode_v1(&bytes)?)?;
-                    Ok(())
-                }) {
-                    s.status = format!("Sync error · {e}");
-                } else if s.save_error.is_none() {
-                    let _ = done.send(());
-                }
-            }
-        }
-    }
-    changed
+#[cfg(all(feature = "capture", any(target_os = "linux", target_os = "macos")))]
+fn snapshot(book: Book, path: String) -> anyhow::Result<()> {
+    use gpui::test::TestWindowExt;
+    let mut cx = gpui::HeadlessAppContext::with_platform(
+        gpui::platform::current_platform(true).text_system(),
+        Arc::new(gpui::assets::AllAssets),
+        gpui::platform::current_headless_renderer,
+    );
+    cx.update(gpui::init);
+    let (handle, _) = cx.update(|c| {
+        gpui::open_window(options(c), c, |w, c| {
+            c.new(|cx| State::new(book, false, w, cx))
+        })
+    })?;
+    cx.update_window(handle, |_, w, c| w.render_frame(c))?;
+    cx.capture_screenshot(handle)?.save(path)?;
+    Ok(())
 }
-fn main() {
-    rune::run(AppSpec {
-        setup: Some(|s: &mut State, wake| {
-            s.network = Some(Network::start(s.book.dir.clone(), s.book.doc.clone(), wake));
-        }),
-        poll: Some(poll),
-        on_key: Some(keyboard),
-        ..AppSpec::new(
-            "1md",
-            (720.0, 520.0),
-            || {
-                let dir = std::env::var_os("ONEMD_DATA_DIR")
-                    .map(PathBuf::from)
-                    .or_else(|| dirs::data_local_dir().map(|p| p.join("1md")));
-                match dir
-                    .context("Missing local data directory")
-                    .and_then(State::open)
-                {
-                    Ok(s) => s,
-                    Err(e) => {
-                        eprintln!("Could not open 1md: {e:#}");
-                        std::process::exit(1);
-                    }
-                }
-            },
-            view::view,
-        )
-    });
+#[cfg(all(
+    feature = "capture",
+    not(any(target_os = "linux", target_os = "macos"))
+))]
+fn snapshot(_: Book, _: String) -> anyhow::Result<()> {
+    anyhow::bail!("GPUI offscreen rendering requires macOS or Linux")
 }
-
 #[cfg(test)]
 mod tests;
