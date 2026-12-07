@@ -1,9 +1,7 @@
 extern crate gpui_kit as gpui;
-mod book;
+use onemd_notebook::{book, network, presence};
 mod cursors;
 mod markdown;
-mod network;
-mod presence;
 mod view;
 
 use book::Book;

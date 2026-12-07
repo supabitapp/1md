@@ -1,6 +1,6 @@
 # 1md
 
-1md is a local-first Markdown notebook for macOS, Windows, and Linux. The
+1md is a local-first Markdown notebook for macOS, Windows, Linux, and iOS. The
 desktop app uses GPUI Kit for editing, SQLite for storage, and iroh to connect
 paired devices. Yrs merges edits made to the same note, including edits made
 while a device is offline.
@@ -61,13 +61,13 @@ Headless rendering also needs a Vulkan driver such as Mesa lavapipe.
 
 ## Mobile
 
-The iOS and Android apps are native starter projects.
+On iPhone, open **More actions → Devices** and join with an invitation copied from the desktop. Paired devices exchange edits and cursor positions while both apps are open. Reopening the phone app catches up on offline edits.
 
-- `ios/` is a SwiftUI app. [XcodeGen](https://github.com/yonaskolb/XcodeGen)
+- `ios/` uses SwiftUI and a native text view. It accesses the same Rust notebook as the desktop app through UniFFI. [XcodeGen](https://github.com/yonaskolb/XcodeGen)
   generates `OneMD.xcodeproj` from `project.yml`; edit `project.yml`, not
-  the project. `mise run ios` installs XcodeGen and builds for the simulator
+  the project. `mise run ios` generates the Rust XCFramework and Swift bindings, then builds for the simulator
   without signing. Open the generated project in Xcode to run it.
-- `android/` is a Jetpack Compose app built with the Gradle wrapper.
+- `android/` is a Jetpack Compose starter app built with the Gradle wrapper.
   `mise run android` installs Java 17 and builds a debug APK. Gradle finds the
   Android SDK through `ANDROID_HOME` or `android/local.properties`
   (Android Studio writes it).

@@ -1,3 +1,8 @@
+[workspace]
+members = ["crates/notebook", "ios/bridge"]
+default-members = [".", "crates/notebook"]
+resolver = "3"
+
 [package]
 name = "onemd"
 version = "0.1.0"
@@ -10,18 +15,12 @@ name = "1md"
 path = "src/main.rs"
 
 [dependencies]
+onemd-notebook = { path = "crates/notebook" }
 anyhow = "1"
-base64 = "0.22"
 pulldown-cmark = { version = "0.13", default-features = false }
 dirs = "6"
-gethostname = "1"
 iroh = "1.6"
-rand = "0.10"
-rusqlite = { version = "0.38", features = ["bundled"] }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "io-util", "sync", "time", "macros"] }
-uuid = { version = "1", features = ["v4"] }
 yrs = { version = "0.28.2", features = ["sync"] }
 gpui-kit = "=0.11.0"
 tempfile = { version = "3", optional = true }
@@ -32,11 +31,14 @@ capture = ["gpui-kit/test-support", "dep:tempfile"]
 [profile.release]
 strip = true
 
-[lints.rust]
+[lints]
+workspace = true
+
+[workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
 unused_must_use = "deny"
 
-[lints.clippy]
+[workspace.lints.clippy]
 await_holding_lock = "deny"
 await_holding_refcell_ref = "deny"
 dbg_macro = "deny"

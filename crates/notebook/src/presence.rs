@@ -12,7 +12,7 @@ use tokio::{
     sync::{mpsc, watch},
     time::{Instant, interval},
 };
-use yrs::StickyIndex;
+use yrs::{ReadTxn, StickyIndex, TextRef, Transact};
 
 const HEARTBEAT: Duration = Duration::from_secs(2);
 const EXPIRES_AFTER: Duration = Duration::from_secs(8);
@@ -22,6 +22,18 @@ const MAX_PACKET_BYTES: usize = 1200;
 pub struct Cursor {
     pub note: String,
     pub ends: [StickyIndex; 2],
+}
+
+impl Cursor {
+    pub fn resolve(&self, book: &crate::book::Book) -> Option<[usize; 2]> {
+        let txn = book.doc.transact();
+        let body = txn.get_text(format!("body/{}", self.note))?;
+        let [a, b] = self.ends.each_ref().map(|anchor| {
+            let offset = anchor.get_offset(&txn)?;
+            (TextRef::from(offset.branch) == body).then_some(offset.index as usize)
+        });
+        Some([a?, b?])
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]

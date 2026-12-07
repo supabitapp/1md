@@ -1,0 +1,26 @@
+[package]
+name = "onemd-mobile"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[[bin]]
+name = "onemd-bindgen"
+path = "src/bin/bindgen.rs"
+required-features = ["cli"]
+
+[features]
+cli = ["uniffi/cli"]
+
+[dependencies]
+onemd-notebook = { path = "../../crates/notebook" }
+uniffi = "0.33"
+thiserror = "2"
+tokio = { version = "1", features = ["sync"] }
+yrs = { version = "0.28.2", features = ["sync"] }
+
+[lints]
+workspace = true

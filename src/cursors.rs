@@ -12,19 +12,7 @@ use gpui::{
     *,
 };
 use iroh::EndpointId;
-use yrs::{Assoc, IndexedSequence, ReadTxn, TextRef, Transact};
-
-impl Cursor {
-    pub fn resolve(&self, book: &crate::Book) -> Option<[usize; 2]> {
-        let txn = book.doc.transact();
-        let body = txn.get_text(format!("body/{}", self.note))?;
-        let [a, b] = self.ends.each_ref().map(|anchor| {
-            let offset = anchor.get_offset(&txn)?;
-            (TextRef::from(offset.branch) == body).then_some(offset.index as usize)
-        });
-        Some([a?, b?])
-    }
-}
+use yrs::{Assoc, IndexedSequence, Transact};
 
 fn color(peer: EndpointId, cx: &App) -> Hsla {
     let t = cx.theme();
