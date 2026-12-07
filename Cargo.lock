@@ -5941,7 +5941,6 @@ name = "onemd"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "async-channel",
  "base64 0.22.1",
  "dirs 6.0.0",
  "gpui-kit",

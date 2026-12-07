@@ -54,6 +54,13 @@ impl Book {
         })
     }
 
+    pub fn apply_remote(&self, bytes: &[u8]) -> Result<()> {
+        self.doc
+            .transact_mut_with("remote")
+            .apply_update(Update::decode_v1(bytes)?)?;
+        Ok(())
+    }
+
     pub fn save(&mut self) -> Result<Vec<Vec<u8>>> {
         self.pending.extend(self.writes.try_iter());
         if self.pending.is_empty() {

@@ -66,20 +66,20 @@ impl Changes {
 #[derive(Clone)]
 struct Notify {
     tx: mpsc::SyncSender<Event>,
-    wake: Arc<dyn Fn() + Send + Sync>,
+    wake: channel::Sender<()>,
 }
 impl Notify {
     fn send(&self, e: Event) -> Result<()> {
         self.tx
             .try_send(e)
             .map_err(|_| anyhow::anyhow!("Notebook busy"))?;
-        (self.wake)();
+        let _ = self.wake.try_send(());
         Ok(())
     }
 }
 
 impl Network {
-    pub fn start(dir: PathBuf, doc: Doc, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
+    pub fn start(dir: PathBuf, doc: Doc, wake: channel::Sender<()>) -> Self {
         let (commands, rx) = channel::unbounded_channel();
         let (tx, events) = mpsc::sync_channel(256);
         let notify = Notify { tx, wake };

@@ -16,8 +16,8 @@ use gpui_kit::{
 };
 use markdown::Markdown;
 use network::{Command, Event, Network};
-use std::{path::PathBuf, sync::Arc, time::Duration};
-use yrs::{Assoc, IndexedSequence, Transact, UndoManager, Update, updates::decoder::Decode};
+use std::{path::PathBuf, time::Duration};
+use yrs::{Assoc, IndexedSequence, Transact, UndoManager};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Panel {
@@ -72,22 +72,16 @@ impl State {
             ),
         ];
         let network = online.then(|| {
-            let (wake, rx) = async_channel::bounded(1);
+            let (wake, mut rx) = tokio::sync::mpsc::channel(1);
             cx.spawn_in(window, async move |view, cx| {
-                while rx.recv().await.is_ok() {
-                    if view.update_in(cx, |s, w, c| s.receive(w, c)).is_err() {
+                while rx.recv().await.is_some() {
+                    if view.update_in(cx, State::receive).is_err() {
                         break;
                     }
                 }
             })
             .detach();
-            Network::start(
-                book.dir.clone(),
-                book.doc.clone(),
-                Arc::new(move || {
-                    let _ = wake.try_send(());
-                }),
-            )
+            Network::start(book.dir.clone(), book.doc.clone(), wake)
         });
         let mut s = Self {
             decorations,
@@ -183,13 +177,7 @@ impl State {
         let pos = self.positions(c);
         if value.as_ref() != self.markdown.text {
             let (text, pos) = self.markdown.edited(&value, pos);
-            if self.active.is_empty() {
-                self.track(self.book.create());
-            }
-            self.book
-                .edit(&self.active, &self.markdown.source, &text, pos[1]);
-            self.save();
-            self.present(text, pos, w, c);
+            self.edit(text, pos, w, c);
         } else {
             let pos = pos.map(|p| self.markdown.original(p));
             if self.markdown.source[..pos[1]]
@@ -200,6 +188,15 @@ impl State {
                 self.present(self.markdown.source.clone(), pos, w, c);
             }
         }
+    }
+    fn edit(&mut self, text: String, pos: [usize; 2], w: &mut Window, c: &mut Context<Self>) {
+        if self.active.is_empty() {
+            self.track(self.book.create());
+        }
+        self.book
+            .edit(&self.active, &self.markdown.source, &text, pos[1]);
+        self.save();
+        self.present(text, pos, w, c);
     }
     fn save(&mut self) {
         match self.book.save() {
@@ -287,13 +284,7 @@ impl State {
                     }
                 }
                 Event::Update(bytes, done) => {
-                    if let Err(e) = self.apply(w, c, |s| {
-                        s.book
-                            .doc
-                            .transact_mut_with("remote")
-                            .apply_update(Update::decode_v1(&bytes)?)?;
-                        Ok(())
-                    }) {
+                    if let Err(e) = self.apply(w, c, |s| s.book.apply_remote(&bytes)) {
                         self.status = format!("Sync error · {e}");
                     } else if self.save_error.is_none() {
                         let _ = done.send(());
@@ -415,7 +406,7 @@ fn snapshot(book: Book, path: String) -> anyhow::Result<()> {
     use gpui::test::TestWindowExt;
     let mut cx = gpui::HeadlessAppContext::with_platform(
         gpui::platform::current_platform(true).text_system(),
-        Arc::new(gpui::assets::AllAssets),
+        std::sync::Arc::new(gpui::assets::AllAssets),
         gpui::platform::current_headless_renderer,
     );
     cx.update(gpui::init);

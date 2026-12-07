@@ -267,10 +267,7 @@ impl State {
             let mut text = self.markdown.source.clone();
             let caret = range.start;
             text.replace_range(range, "");
-            self.book
-                .edit(&self.active, &self.markdown.source, &text, caret);
-            self.save();
-            self.present(text, [caret; 2], w, c);
+            self.edit(text, [caret; 2], w, c);
         }
     }
     fn history(&mut self, redo: bool, w: &mut Window, c: &mut Context<Self>) {

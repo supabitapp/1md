@@ -56,16 +56,7 @@ impl Desktop {
     fn transfer_to(&mut self, other: &mut Self) {
         let vector = other.update(|s, _, _| s.book.doc.transact().state_vector());
         let bytes = self.update(|s, _, _| s.book.doc.transact().encode_state_as_update_v1(&vector));
-        other.update(|s, w, c| {
-            s.apply(w, c, |s| {
-                s.book
-                    .doc
-                    .transact_mut_with("remote")
-                    .apply_update(Update::decode_v1(&bytes)?)?;
-                Ok(())
-            })
-            .unwrap()
-        });
+        other.update(|s, w, c| s.apply(w, c, |s| s.book.apply_remote(&bytes)).unwrap());
     }
 
     fn connect(&mut self) {
@@ -73,7 +64,7 @@ impl Desktop {
             s.network = Some(Network::start(
                 s.book.dir.clone(),
                 s.book.doc.clone(),
-                Arc::new(|| {}),
+                tokio::sync::mpsc::channel(1).0,
             ))
         });
     }

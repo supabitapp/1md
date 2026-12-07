@@ -13,17 +13,21 @@ pub struct Markdown {
 
 impl Markdown {
     pub fn new(source: String, caret: usize) -> Self {
-        let mut hidden = Vec::new();
-        let mut styles = Vec::new();
+        let mut doc = Self {
+            text: String::with_capacity(source.len()),
+            source,
+            ..Default::default()
+        };
+        let mut copied_through = 0;
         let mut heading = false;
         let mut bold = false;
         let mut italic = false;
         let mut code = false;
-        for (event, r) in Parser::new(&source).into_offset_iter() {
+        for (event, r) in Parser::new(&doc.source).into_offset_iter() {
             match event {
                 Event::Start(Tag::Heading { .. }) => {
                     heading = true;
-                    let line = &source[r.clone()];
+                    let line = &doc.source[r.clone()];
                     let hashes = line.bytes().take_while(|b| *b == b'#').count();
                     let end = r.start + line.trim_end_matches(['\r', '\n']).len();
                     if hashes > 0
@@ -33,7 +37,9 @@ impl Markdown {
                             .is_some_and(|ch| matches!(ch, b' ' | b'\t'))
                         && !(r.start..=end).contains(&caret)
                     {
-                        hidden.push(r.start..r.start + hashes + 1);
+                        doc.text.push_str(&doc.source[copied_through..r.start]);
+                        copied_through = r.start + hashes + 1;
+                        doc.hidden.push(r.start..copied_through);
                     }
                 }
                 Event::End(TagEnd::Heading(_)) => heading = false,
@@ -46,8 +52,8 @@ impl Markdown {
                 Event::Code(_) | Event::Text(_)
                     if heading || bold || italic || code || matches!(event, Event::Code(_)) =>
                 {
-                    styles.push((
-                        r,
+                    doc.decorations.push(TextDecoration::new(
+                        doc.visible(r.start)..doc.visible(r.end),
                         HighlightStyle {
                             font_weight: (heading || bold).then_some(FontWeight::BOLD),
                             font_style: italic.then_some(FontStyle::Italic),
@@ -59,26 +65,8 @@ impl Markdown {
                 _ => {}
             }
         }
-        let mut text = String::with_capacity(source.len());
-        let mut last = 0;
-        for r in &hidden {
-            text.push_str(&source[last..r.start]);
-            last = r.end;
-        }
-        text.push_str(&source[last..]);
-        let mut result = Self {
-            source,
-            text,
-            hidden,
-            decorations: vec![],
-        };
-        result.decorations = styles
-            .into_iter()
-            .map(|(r, style)| {
-                TextDecoration::new(result.visible(r.start)..result.visible(r.end), style)
-            })
-            .collect();
-        result
+        doc.text.push_str(&doc.source[copied_through..]);
+        doc
     }
 
     pub fn visible(&self, source: usize) -> usize {
