@@ -5,6 +5,17 @@ Rust GPU UI toolkit (wgpu + winit), for macOS, Windows, and Linux (X11 and
 Wayland), with native iOS and Android apps. Started from
 [desktop-template](https://github.com/supabitapp/desktop-template).
 
+On desktop, start typing to create a Markdown note. Use **Notes** (⌘K on macOS,
+Ctrl+K elsewhere) to search, pin, or recover a deleted note. **New note** opens
+a blank note. 1md saves edits locally as you type.
+
+To sync two desktops, open **Devices → Copy invitation** on one and paste the
+invitation into **Devices → Join device** on the other. The single-use
+invitation expires after five minutes. Pairing combines both notebooks,
+including future notes and edits. Each paired desktop keeps its own copy.
+The footer confirms when a peer has saved your changes. If the other desktop
+is offline, the two catch up the next time they are running together.
+
 Cargo package names can't start with a digit, so the crate, the Swift module
 and the Kotlin package are `onemd`; the binary and the app's name are `1md`.
 

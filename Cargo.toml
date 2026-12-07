@@ -10,6 +10,18 @@ name = "1md"
 path = "src/main.rs"
 
 [dependencies]
+anyhow = "1"
+base64 = "0.22"
+pulldown-cmark = { version = "0.13", default-features = false }
+dirs = "6"
+iroh = "1.6"
+rand = "0.10"
+rusqlite = { version = "0.38", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "io-util", "sync", "time", "macros"] }
+uuid = { version = "1", features = ["v4"] }
+yrs = { version = "0.28.2", features = ["sync"] }
 rune = { git = "https://github.com/anomalyco/rune.git", rev = "9d4b4636f1f7e6d172053a0b6469a334c0bfc227" }
 
 [patch.crates-io]
@@ -34,3 +46,6 @@ dbg_macro = "deny"
 todo = "warn"
 unwrap_used = "warn"
 expect_used = "warn"
+
+[dev-dependencies]
+tempfile = "3"
