@@ -64,6 +64,7 @@ pub struct EditorFrame {
 pub struct NoteEntry {
     pub id: String,
     pub title: String,
+    pub preview: String,
     pub pinned: bool,
 }
 
@@ -309,16 +310,27 @@ impl Notebook {
                 if !text.to_lowercase().contains(&query) {
                     return None;
                 }
-                let title = text
-                    .lines()
-                    .map(|l| l.trim().trim_start_matches('#').trim())
-                    .find(|l| !l.is_empty())
-                    .unwrap_or("Untitled")
-                    .to_owned();
+                let mut lines = text.lines().map(str::trim).filter(|line| !line.is_empty());
+                let title = lines
+                    .by_ref()
+                    .map(|line| line.trim_start_matches('#').trim())
+                    .find(|line| !line.is_empty())
+                    .unwrap_or("Untitled");
+                let preview = if query.is_empty() || title.to_lowercase().contains(&query) {
+                    lines.next()
+                } else {
+                    lines.find(|line| line.to_lowercase().contains(&query))
+                };
                 Some(NoteEntry {
+                    preview: preview
+                        .map(|line| line.chars().take(160).collect())
+                        .unwrap_or_else(|| {
+                            let count = text.chars().count();
+                            format!("{count} character{}", if count == 1 { "" } else { "s" })
+                        }),
                     pinned: s.book.flag("pins", &id),
                     id,
-                    title,
+                    title: title.to_owned(),
                 })
             })
             .collect()

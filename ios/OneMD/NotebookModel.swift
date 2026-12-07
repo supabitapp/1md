@@ -14,7 +14,7 @@ final class NotebookModel {
     private(set) var notebook: Notebook?
     private(set) var frame: EditorFrame?
     private(set) var failure: String?
-    private(set) var invitationCopied = false
+    private(set) var invitationCopiedAt: Date?
     @ObservationIgnored weak var editor: NoteTextView?
     @ObservationIgnored private var applying = false
     @ObservationIgnored private var waitingForComposition = false
@@ -44,7 +44,7 @@ final class NotebookModel {
         if let code = notebook.takeInvitation() {
             UIPasteboard.general.setItems([["public.utf8-plain-text": code]],
                 options: [.expirationDate: Date().addingTimeInterval(300)])
-            invitationCopied = true
+            invitationCopiedAt = Date()
         }
     }
 
@@ -66,7 +66,7 @@ final class NotebookModel {
     }
 
     func copyInvitation() {
-        invitationCopied = false
+        invitationCopiedAt = nil
         notebook?.invite()
         receive()
     }

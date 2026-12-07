@@ -13,7 +13,9 @@ struct NoteEditor: UIViewRepresentable {
         view.font = .preferredFont(forTextStyle: .body)
         view.adjustsFontForContentSizeCategory = true
         view.alwaysBounceVertical = true
-        view.textContainerInset = UIEdgeInsets(top: 18, left: 17, bottom: 30, right: 17)
+        view.textContainer.lineFragmentPadding = 0
+        view.tintColor = NotebookStyle.ink
+        view.configureTypography()
         view.smartQuotesType = .no
         view.smartDashesType = .no
         model.editor = view
@@ -49,6 +51,7 @@ final class NoteTextView: UITextView {
 
     override func unmarkText() {
         super.unmarkText()
+        if needsTypeRefresh { refreshType() }
         Task { @MainActor [weak self] in
             guard let self else { return }
             model?.typed(self)
@@ -94,27 +97,71 @@ final class NoteTextView: UITextView {
         return (NSRange(left..<aEnd, in: old), String(b[right..<bEnd]))
     }
 
+    private let placeholder = UILabel()
+    private var needsTypeRefresh = false
+
+    func configureTypography() {
+        placeholder.text = "Start writing…"
+        placeholder.textColor = .secondaryLabel
+        placeholder.isAccessibilityElement = false
+        placeholder.isUserInteractionEnabled = false
+        addSubview(placeholder)
+        refreshType()
+        registerForTraitChanges([UITraitPreferredContentSizeCategory.self, UITraitLegibilityWeight.self]) {
+            (view: NoteTextView, _) in view.refreshType()
+        }
+    }
+
+    private var bodyAttributes: [NSAttributedString.Key: Any] {
+        let font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
+        let paragraph = NSMutableParagraphStyle()
+        paragraph.lineSpacing = font.pointSize * 0.20
+        paragraph.paragraphSpacing = font.pointSize * 0.18
+        return [.font: font, .foregroundColor: UIColor.label, .paragraphStyle: paragraph]
+    }
+
+    private func refreshType() {
+        needsTypeRefresh = markedTextRange != nil
+        guard !needsTypeRefresh else { return }
+        placeholder.font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: traitCollection)
+        placeholder.sizeToFit()
+        styleParagraphs(around: NSRange(location: 0, length: textStorage.length))
+        setNeedsLayout()
+    }
+
     private func styleParagraphs(around edit: NSRange) {
         let source = textStorage.string as NSString
         let affected = source.paragraphRange(for: edit)
-        let body = UIFont.preferredFont(forTextStyle: .body)
-        textStorage.addAttributes([.font: body, .foregroundColor: UIColor.label], range: affected)
+        let body = bodyAttributes
+        textStorage.addAttributes(body, range: affected)
         var offset = affected.location
         while offset < NSMaxRange(affected) {
             let line = source.paragraphRange(for: NSRange(location: offset, length: 0))
             let raw = source.substring(with: line)
             let hashes = raw.prefix { $0 == "#" }.count
             if (1...6).contains(hashes), raw.dropFirst(hashes).first == " " {
-                let font = UIFont.preferredFont(forTextStyle: hashes == 1 ? .title2 : .headline)
-                textStorage.addAttribute(.font, value: font, range: line)
+                let style: UIFont.TextStyle = hashes == 1 ? .largeTitle : hashes == 2 ? .title2 : .headline
+                let descriptor = UIFontDescriptor.preferredFontDescriptor(withTextStyle: style, compatibleWith: traitCollection)
+                let serif = descriptor.withDesign(.serif) ?? descriptor
+                let font = UIFont(descriptor: serif.withSymbolicTraits(.traitBold) ?? serif, size: 0)
+                let paragraph = NSMutableParagraphStyle()
+                paragraph.paragraphSpacing = font.pointSize * 0.28
+                textStorage.addAttributes([.font: font, .paragraphStyle: paragraph], range: line)
+                textStorage.addAttribute(.foregroundColor, value: UIColor.secondaryLabel,
+                                         range: NSRange(location: offset, length: hashes))
             }
             offset = NSMaxRange(line)
         }
-        typingAttributes = [.font: body, .foregroundColor: UIColor.label]
+        typingAttributes = body
     }
 
     override func layoutSubviews() {
+        let margin = max(22, (bounds.width - 650) / 2)
+        let inset = UIEdgeInsets(top: 28, left: margin, bottom: 36, right: margin)
+        if textContainerInset != inset { textContainerInset = inset }
         super.layoutSubviews()
+        placeholder.frame.origin = CGPoint(x: margin, y: inset.top)
+        placeholder.isHidden = textStorage.length > 0
         markers.forEach { $0.removeFromSuperlayer() }
         markers.removeAll(keepingCapacity: true)
         let colors: [UIColor] = [.systemTeal, .systemPink, .systemOrange, .systemIndigo, .systemGreen]

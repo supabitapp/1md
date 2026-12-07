@@ -17,6 +17,37 @@ final class EditingTests: XCTestCase {
         }
     }
 
+    func testHeadingResizesWithoutMovingSelection() throws {
+        let view = NoteTextView()
+        view.configureTypography()
+        view.text = "# Tide pools 🌊\nField notes"
+        let range = (view.text as NSString).range(of: "🌊")
+        view.selectedRange = range
+        func headingSize() throws -> CGFloat {
+            let font = try XCTUnwrap(view.textStorage.attribute(.font, at: 2, effectiveRange: nil) as? UIFont)
+            return font.pointSize
+        }
+        view.traitOverrides.preferredContentSizeCategory = .large
+        view.updateTraitsIfNeeded()
+        let size = try headingSize()
+        view.traitOverrides.preferredContentSizeCategory = .accessibilityExtraLarge
+        view.updateTraitsIfNeeded()
+        XCTAssertGreaterThan(try headingSize(), size)
+        XCTAssertEqual(view.selectedRange, range)
+        XCTAssertEqual(view.text, "# Tide pools 🌊\nField notes")
+    }
+
+    func testPickerShowsTheMatchingBodyLine() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let notebook = try Notebook.open(directory: directory.path, listener: SilentListener())
+        _ = notebook.edit(text: "#\n# Tide pools\nMeet at the north steps.\nBring binoculars.", selection: Selection(start: 0, end: 0))
+        let result = try XCTUnwrap(notebook.notes(deleted: false, query: "").first)
+        XCTAssertEqual(result.title, "Tide pools")
+        XCTAssertEqual(result.preview, "Meet at the north steps.")
+        XCTAssertEqual(notebook.notes(deleted: false, query: "BINOCULARS").first?.preview, "Bring binoculars.")
+    }
+
     func testConcurrentEmojiEditsSelectionCompositionAndReopen() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
