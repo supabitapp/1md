@@ -32,11 +32,9 @@ struct DevicesSheet: View {
                         Button(action: model.copyInvitation) {
                             Label(copied ? "Invitation copied" : "Copy invitation",
                                   systemImage: copied ? "checkmark" : "doc.on.doc")
-                                .font(.subheadline.weight(.semibold)).padding(.horizontal, 14)
-                                .frame(minHeight: 44)
-                                .background(NotebookStyle.accent.opacity(0.12), in: Capsule())
+                                .font(.subheadline.weight(.semibold))
                         }
-                        .buttonStyle(.plain).foregroundStyle(NotebookStyle.accent)
+                        .buttonStyle(.bordered).controlSize(.large)
                     }
                     Divider()
                     VStack(alignment: .leading, spacing: 10) {
@@ -49,12 +47,10 @@ struct DevicesSheet: View {
                             .padding(.horizontal, 14).frame(minHeight: 48)
                             .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
                         Button(action: join) {
-                            Text("Join device").font(.headline).frame(maxWidth: .infinity, minHeight: 46)
-                                .foregroundStyle(hasInvitation ? NotebookStyle.paper : Color.secondary)
-                                .background(hasInvitation ? NotebookStyle.accent : Color.secondary.opacity(0.12),
-                                            in: RoundedRectangle(cornerRadius: 12))
+                            Text("Join device").font(.headline).frame(maxWidth: .infinity)
                         }
-                        .buttonStyle(.plain).disabled(!hasInvitation)
+                        .buttonStyle(.borderedProminent).controlSize(.large)
+                        .disabled(!hasInvitation)
                     }
                 }
                 .frame(maxWidth: 560, alignment: .leading)

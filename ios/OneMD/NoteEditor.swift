@@ -14,7 +14,6 @@ struct NoteEditor: UIViewRepresentable {
         view.adjustsFontForContentSizeCategory = true
         view.alwaysBounceVertical = true
         view.textContainer.lineFragmentPadding = 0
-        view.tintColor = NotebookStyle.ink
         view.configureTypography()
         view.smartQuotesType = .no
         view.smartDashesType = .no

@@ -54,9 +54,9 @@ struct NotesSheet: View {
                                     .accessibilityLabel("Pinned")
                             }
                             if deleted {
-                                Image(systemName: "arrow.uturn.backward").foregroundStyle(NotebookStyle.accent)
+                                Image(systemName: "arrow.uturn.backward").foregroundStyle(.tint)
                             } else if entry.id == currentNote {
-                                Image(systemName: "checkmark").foregroundStyle(NotebookStyle.accent)
+                                Image(systemName: "checkmark").foregroundStyle(.tint)
                                     .accessibilityLabel("Current note")
                             }
                         }

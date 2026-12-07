@@ -8,7 +8,6 @@ struct OneMDApp: App {
     var body: some Scene {
         WindowGroup {
             NotebookView(model: model, retry: { model = NotebookModel() })
-                .tint(NotebookStyle.accent)
                 .onChange(of: phase) { _, phase in
                     if phase == .active { model.receive() }
                     if phase == .background { model.finishInput() }
@@ -41,7 +40,7 @@ private struct NotebookView: View {
                                 Text(frame.status)
                                 Spacer(minLength: 8)
                                 if !frame.peers.isEmpty {
-                                    Image(systemName: "person.2.fill").foregroundStyle(NotebookStyle.accent)
+                                    Image(systemName: "person.2.fill")
                                     Text(frame.peers.map(\.device).joined(separator: ", ")).lineLimit(1)
                                 }
                             }

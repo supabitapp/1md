@@ -2,8 +2,6 @@ import SwiftUI
 
 enum NotebookStyle {
     static let paper = Color("LaunchBackground")
-    static let accent = Color(uiColor: ink)
-    static let ink = UIColor(red: 0.94, green: 0.80, blue: 0.59, alpha: 1)
 }
 
 struct NotebookSheetHeader: View {
