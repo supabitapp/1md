@@ -19,6 +19,7 @@ and commands; this file covers the rules.
 
 ## Checks
 
+- Push verified changes directly to `origin/main`.
 - Run `mise run ci` before every push: rustfmt check, clippy with
   `-D warnings`, and the release build. Run `mise run ios` or
   `mise run android` when you touch those directories. CI runs all of them.
