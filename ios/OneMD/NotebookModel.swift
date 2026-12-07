@@ -17,6 +17,8 @@ final class NotebookModel {
     private(set) var frame: EditorFrame?
     private(set) var failure: String?
     private(set) var invitationCopiedAt: Date?
+    private(set) var invitationURL: String?
+    @ObservationIgnored private var copyWhenReady = false
     @ObservationIgnored weak var editor: NoteTextView?
     @ObservationIgnored private var applying = false
     @ObservationIgnored private var waitingForComposition = false
@@ -36,6 +38,7 @@ final class NotebookModel {
 
     func receive() {
         guard let notebook else { return }
+        updateInvitation(notebook.activeInvitation())
         if editor?.markedTextRange != nil {
             waitingForComposition = true
             return
@@ -43,11 +46,6 @@ final class NotebookModel {
         waitingForComposition = false
         if let editor { commit(editor) }
         show(notebook.refresh())
-        if let code = notebook.takeInvitation() {
-            UIPasteboard.general.setItems([["public.utf8-plain-text": code]],
-                options: [.expirationDate: Date().addingTimeInterval(300)])
-            invitationCopiedAt = Date()
-        }
     }
 
     func typed(_ view: NoteTextView) {
@@ -86,10 +84,24 @@ final class NotebookModel {
         editor.scrollRangeToVisible(heading.range)
     }
 
-    func copyInvitation() {
-        invitationCopiedAt = nil
-        notebook?.invite()
-        receive()
+    func requestInvitation(copy: Bool = false) {
+        guard let notebook else { return }
+        copyWhenReady = copy
+        if let active = notebook.activeInvitation() {
+            updateInvitation(active)
+        } else {
+            notebook.invite()
+            receive()
+        }
+    }
+
+    private func updateInvitation(_ active: PairingInvitation?) {
+        if invitationURL != active?.url { invitationURL = active?.url }
+        guard copyWhenReady, let active else { return }
+        copyWhenReady = false
+        UIPasteboard.general.setItems([["public.utf8-plain-text": active.code]],
+            options: [.expirationDate: Date().addingTimeInterval(Double(active.remainingMs) / 1000)])
+        invitationCopiedAt = Date()
     }
 
     func finishInput() {

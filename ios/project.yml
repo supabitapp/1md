@@ -40,6 +40,11 @@ targets:
           - UIInterfaceOrientationPortraitUpsideDown
           - UIInterfaceOrientationLandscapeLeft
           - UIInterfaceOrientationLandscapeRight
+        CFBundleURLTypes:
+          - CFBundleURLName: com.example.onemd.pairing
+            CFBundleURLSchemes: [onemd]
+            CFBundleTypeRole: Viewer
+        NSCameraUsageDescription: Scan a QR code from another device to pair your notebooks.
         NSLocalNetworkUsageDescription: Connect to paired devices on your local network to sync notes.
     settings:
       base:

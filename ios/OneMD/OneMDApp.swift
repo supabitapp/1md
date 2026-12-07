@@ -17,7 +17,7 @@ struct OneMDApp: App {
 }
 
 private enum Panel: String, Identifiable {
-    case notes, devices, outline
+    case notes, devices, outline, invitation
     var id: Self { self }
 }
 
@@ -25,6 +25,7 @@ private struct NotebookView: View {
     let model: NotebookModel
     let retry: () -> Void
     @State private var panel: Panel?
+    @State private var incomingInvitation: String?
 
     var body: some View {
         NavigationStack {
@@ -102,13 +103,23 @@ private struct NotebookView: View {
                                         panel = nil
                                         model.jump(to: heading)
                                     }
+                                case .invitation:
+                                    if let incomingInvitation {
+                                        PairingConfirmation {
+                                            model.show(notebook.join(invitation: incomingInvitation))
+                                            panel = nil
+                                        }
+                                    } else {
+                                        ContentUnavailableView("Invalid invitation", systemImage: "qrcode",
+                                                               description: Text("Show a pairing QR code on your other device and scan it again."))
+                                    }
                                 case .notes: NotesSheet(model: model, notebook: notebook)
                                 case .devices: DevicesSheet(model: model, notebook: notebook)
                                 }
                             }
                             .toolbar {
-                                ToolbarItem(placement: .confirmationAction) {
-                                    Button("Done") { panel = nil }
+                                ToolbarItem(placement: sheet == .invitation ? .cancellationAction : .confirmationAction) {
+                                    Button(sheet == .invitation ? "Cancel" : "Done") { panel = nil }
                                 }
                             }
                         }
@@ -123,6 +134,15 @@ private struct NotebookView: View {
                     Button("Try again", action: retry).buttonStyle(.bordered)
                 }
             }
+        }
+        .onChange(of: panel) { _, panel in
+            if panel != .invitation { incomingInvitation = nil }
+        }
+        .onOpenURL { url in
+            guard url.scheme == "onemd" else { return }
+            model.finishInput()
+            incomingInvitation = isPairingInvitation(value: url.absoluteString) ? url.absoluteString : nil
+            panel = .invitation
         }
     }
 

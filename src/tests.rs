@@ -1,6 +1,9 @@
 use super::*;
 use gpui::{TestAppContext, VisualTestContext};
-use std::{path::Path, time::Instant};
+use std::{
+    path::Path,
+    time::{Duration, Instant},
+};
 use tempfile::tempdir;
 use yrs::ReadTxn;
 
@@ -123,24 +126,47 @@ fn wait_for(a: &mut Desktop, b: &mut Desktop, ready: impl Fn(&mut Desktop, &mut 
     }
 }
 
-fn pair(first: &mut Desktop, second: &mut Desktop) {
-    first.connect();
-    second.connect();
-    let invite = first.update(|s, _, _| {
+fn invitation(host: &mut Desktop) -> network::IssuedInvitation {
+    host.update(|s, _, _| {
         s.command(Command::Invite);
-        let Event::Invitation(code) = s
-            .network
-            .as_ref()
-            .unwrap()
-            .events
-            .recv_timeout(Duration::from_secs(20))
-            .unwrap()
+        let net = s.network.as_ref().unwrap();
+        let Event::Invitation(code) = net.events.recv_timeout(Duration::from_secs(20)).unwrap()
         else {
             panic!("Missing invitation")
         };
-        code
+        let active = net.active_invitation().unwrap();
+        assert_eq!(active.code, code);
+        active
+    })
+}
+
+fn pair(first: &mut Desktop, second: &mut Desktop) {
+    first.connect();
+    second.connect();
+    let invite = invitation(first);
+    second.update(|s, _, _| s.command(Command::Join(invite.code)));
+}
+
+#[test]
+fn qr_and_clipboard_share_one_invitation_and_a_third_device_cannot_reuse_it() {
+    let dirs = [tempdir().unwrap(), tempdir().unwrap(), tempdir().unwrap()];
+    let [mut host, mut phone, mut other] = dirs.each_ref().map(|d| Desktop::open(d.path()));
+    host.type_text("Paired via QR");
+    host.connect();
+    phone.connect();
+    other.connect();
+    let invite = invitation(&mut host);
+    let copied = invitation(&mut host);
+    assert_eq!(invite.code, copied.code);
+    assert_eq!(invite.expires_at, copied.expires_at);
+    phone.update(|s, _, _| s.command(Command::Join(invite.url())));
+    wait_for(&mut host, &mut phone, |_, p| p.source() == "Paired via QR");
+    host.update(|s, _, _| assert!(s.network.as_ref().unwrap().active_invitation().is_none()));
+    other.update(|s, _, _| s.command(Command::Join(copied.code)));
+    wait_for(&mut host, &mut other, |_, device| {
+        device.update(|s, _, _| s.status.starts_with("Device connection ended"))
     });
-    second.update(|s, _, _| s.command(Command::Join(invite)));
+    assert!(other.source().is_empty());
 }
 
 #[test]

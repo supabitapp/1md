@@ -82,6 +82,29 @@ final class EditingTests: XCTestCase {
         XCTAssertEqual(view.selectedRange.location, bracket)
     }
 
+    func testShowingAnInvitationLeavesTheClipboardAlone() async throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let model = NotebookModel(directory: directory)
+        let clipboardRevision = UIPasteboard.general.changeCount
+        model.requestInvitation()
+        try await waitFor { model.invitationURL != nil }
+        let url = try XCTUnwrap(model.invitationURL)
+        model.requestInvitation()
+        XCTAssertEqual(model.invitationURL, url)
+        XCTAssertEqual(UIPasteboard.general.changeCount, clipboardRevision)
+    }
+
+    func testScannerRejectsUnrelatedAndMalformedCodes() async throws {
+        for payload in ["https://example.com", "onemd://pair/1md-invalid", "onemd://other/1md-invalid"] {
+            XCTAssertFalse(isPairingInvitation(value: payload))
+            let image = try XCTUnwrap(InvitationQR.image(payload))
+            let png = try XCTUnwrap(UIImage(cgImage: image).pngData())
+            let decoded = await InvitationQR.readImage(png)
+            XCTAssertNil(decoded)
+        }
+    }
+
     func testConcurrentEmojiEditsSelectionCompositionAndReopen() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -98,7 +121,15 @@ final class EditingTests: XCTestCase {
             invite = peer?.takeInvitation()
             return invite != nil
         }
-        _ = phone.join(invitation: try XCTUnwrap(invite))
+        let issued = try XCTUnwrap(peer?.activeInvitation())
+        XCTAssertEqual(issued.code, invite)
+        XCTAssertTrue(isPairingInvitation(value: issued.code))
+        XCTAssertLessThanOrEqual(issued.remainingMs, 300_000)
+        let image = try XCTUnwrap(InvitationQR.image(issued.url))
+        let photo = try XCTUnwrap(UIImage(cgImage: image).pngData())
+        let decoded = await InvitationQR.readImage(photo)
+        XCTAssertEqual(decoded, issued.url)
+        _ = phone.join(invitation: try XCTUnwrap(decoded))
 
         let view = NoteTextView()
         let coordinator = NoteEditor.Coordinator()
@@ -112,6 +143,7 @@ final class EditingTests: XCTestCase {
         view.becomeFirstResponder()
         try await waitFor { _ = peer?.refresh(); return view.text == seed }
 
+        XCTAssertNil(peer?.activeInvitation())
         view.selectedRange = NSRange(location: 3, length: 5)
         model.moved(view)
         _ = peer?.edit(text: "Go " + seed, selection: Selection(start: 3, end: 3))

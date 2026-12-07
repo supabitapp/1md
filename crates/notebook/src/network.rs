@@ -19,7 +19,7 @@ use std::{
 };
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    sync::{broadcast, mpsc as channel, oneshot},
+    sync::{broadcast, mpsc as channel, oneshot, watch},
     time::timeout,
 };
 use yrs::{
@@ -28,6 +28,7 @@ use yrs::{
 };
 
 const ALPN: &[u8] = b"1md/notebook/1";
+const PAIRING_URL: &str = "onemd://pair/";
 const LIMIT: usize = 64 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
@@ -35,6 +36,36 @@ struct Invite {
     address: EndpointAddr,
     token: [u8; 32],
 }
+impl Invite {
+    fn parse(value: &str) -> Result<Self> {
+        let value = value.trim();
+        let code = value
+            .strip_prefix(PAIRING_URL)
+            .unwrap_or(value)
+            .strip_prefix("1md-")
+            .context("Invalid invitation")?;
+        ensure!(code.len() <= 16384, "Invalid invitation");
+        Ok(serde_json::from_slice(&URL_SAFE_NO_PAD.decode(code)?)?)
+    }
+}
+
+pub fn is_invitation(value: &str) -> bool {
+    Invite::parse(value).is_ok()
+}
+
+#[derive(Clone)]
+pub struct IssuedInvitation {
+    pub code: String,
+    pub expires_at: Instant,
+    token: [u8; 32],
+}
+
+impl IssuedInvitation {
+    pub fn url(&self) -> String {
+        format!("{PAIRING_URL}{}", self.code)
+    }
+}
+
 pub enum Command {
     Invite,
     Join(String),
@@ -50,6 +81,7 @@ pub struct Network {
     pub events: mpsc::Receiver<Event>,
     pub changes: Changes,
     pub presence: Presence,
+    invitation: watch::Receiver<Option<IssuedInvitation>>,
 }
 #[derive(Clone)]
 pub struct Changes {
@@ -81,8 +113,20 @@ impl Notify {
 }
 
 impl Network {
+    pub fn active_invitation(&self) -> Option<IssuedInvitation> {
+        if self.commands.is_closed() {
+            return None;
+        }
+        self.invitation
+            .borrow()
+            .as_ref()
+            .filter(|i| i.expires_at > Instant::now())
+            .cloned()
+    }
+
     pub fn start(dir: PathBuf, doc: Doc, wake: channel::Sender<()>) -> Self {
         let (commands, rx) = channel::unbounded_channel();
+        let (issued, invitation) = watch::channel(None);
         let (tx, events) = mpsc::sync_channel(256);
         let presence = Presence::new(wake.clone());
         let session_presence = presence.clone();
@@ -105,6 +149,7 @@ impl Network {
                     outgoing,
                     notify.clone(),
                     session_presence,
+                    issued,
                 ))
             };
             if let Err(e) = run() {
@@ -113,6 +158,7 @@ impl Network {
         });
         Self {
             presence,
+            invitation,
             commands,
             events,
             changes,
@@ -122,11 +168,14 @@ impl Network {
 
 struct Trust {
     db: Db,
-    invitation: Option<([u8; 32], Instant)>,
+    invitation: watch::Sender<Option<IssuedInvitation>>,
     connected: HashMap<EndpointId, usize>,
 }
 impl Trust {
-    fn open(dir: PathBuf) -> Result<(Self, SecretKey)> {
+    fn open(
+        dir: PathBuf,
+        invitation: watch::Sender<Option<IssuedInvitation>>,
+    ) -> Result<(Self, SecretKey)> {
         let db = Db::open(dir.join("devices.sqlite"))?;
         db.execute_batch(
             "CREATE TABLE IF NOT EXISTS identity (key BLOB NOT NULL);
@@ -145,7 +194,7 @@ impl Trust {
         Ok((
             Self {
                 db,
-                invitation: None,
+                invitation,
                 connected: HashMap::new(),
             },
             key,
@@ -188,25 +237,31 @@ impl Session {
     }
 
     fn invite(&self) -> Result<()> {
+        let trust = self.trust();
+        if let Some(active) = trust
+            .invitation
+            .borrow()
+            .as_ref()
+            .filter(|i| i.expires_at > Instant::now())
+        {
+            return self.notify.send(Event::Invitation(active.code.clone()));
+        }
         let token = rand::random();
-        self.trust().invitation = Some((token, Instant::now()));
         let bytes = serde_json::to_vec(&Invite {
             address: self.ep.addr(),
             token,
         })?;
-        self.notify.send(Event::Invitation(format!(
-            "1md-{}",
-            URL_SAFE_NO_PAD.encode(bytes)
-        )))
+        let code = format!("1md-{}", URL_SAFE_NO_PAD.encode(bytes));
+        trust.invitation.send_replace(Some(IssuedInvitation {
+            code: code.clone(),
+            expires_at: Instant::now() + Duration::from_secs(300),
+            token,
+        }));
+        self.notify.send(Event::Invitation(code))
     }
 
     async fn join(&self, value: String) -> Result<()> {
-        let code = value
-            .trim()
-            .strip_prefix("1md-")
-            .context("Invalid invitation")?;
-        ensure!(code.len() <= 16384, "Invalid invitation");
-        let invite: Invite = serde_json::from_slice(&URL_SAFE_NO_PAD.decode(code)?)?;
+        let invite = Invite::parse(&value)?;
         self.dial(invite.address, Some(invite.token)).await
     }
 
@@ -232,16 +287,19 @@ impl Session {
         let (addr, token): (EndpointAddr, Option<[u8; 32]>) = serde_json::from_slice(&hello)?;
         ensure!(addr.id == conn.remote_id(), "Identity mismatch");
         {
-            let mut trust = self.trust();
+            let trust = self.trust();
+            let matches = trust
+                .invitation
+                .borrow()
+                .as_ref()
+                .is_some_and(|i| Some(i.token) == token && i.expires_at > Instant::now());
             if !trust.known(addr.id)? {
-                ensure!(
-                    trust.invitation.is_some_and(
-                        |(v, t)| Some(v) == token && t.elapsed() < Duration::from_secs(300)
-                    ),
-                    "Invitation expired"
-                );
+                ensure!(matches, "Invitation expired");
                 trust.remember(&addr)?;
-                trust.invitation = None;
+            }
+            if matches {
+                trust.invitation.send_replace(None);
+                let _ = self.notify.wake.try_send(());
             }
         }
         send.write_u8(1).await?;
@@ -351,8 +409,9 @@ async fn run_network(
     changes: Changes,
     notify: Notify,
     presence: Presence,
+    issued: watch::Sender<Option<IssuedInvitation>>,
 ) -> Result<()> {
-    let (trust, key) = Trust::open(dir)?;
+    let (trust, key) = Trust::open(dir, issued)?;
     let ep = Endpoint::builder(presets::N0)
         .secret_key(key)
         .alpns(vec![ALPN.to_vec()])
@@ -370,7 +429,12 @@ async fn run_network(
     let mut dialing = HashSet::new();
     let (done, mut finished) = channel::unbounded_channel();
     loop {
+        let deadline = s.trust().invitation.borrow().as_ref().map(|i| i.expires_at);
         tokio::select! {
+            _ = tokio::time::sleep_until(deadline.unwrap_or_else(Instant::now).into()), if deadline.is_some() => {
+                s.trust().invitation.send_replace(None);
+                let _ = s.notify.wake.try_send(());
+            }
             Some(id) = finished.recv() => { dialing.remove(&id); }
             incoming = s.ep.accept() => {
                 let Some(incoming) = incoming else { bail!("Endpoint closed") };

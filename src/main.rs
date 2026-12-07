@@ -2,12 +2,13 @@ extern crate gpui_kit as gpui;
 use onemd_notebook::{book, network, presence};
 mod cursors;
 mod markdown;
+mod pairing;
 mod view;
 
 use book::Book;
 use gpui_kit::{
-    App, AppContext, Bounds, ClipboardItem, Context, Entity, EntityInputHandler, Focusable,
-    ScrollHandle, Subscription, Window, WindowBounds, WindowOptions,
+    App, AppContext, Bounds, Context, Entity, EntityInputHandler, Focusable, ScrollHandle,
+    Subscription, Window, WindowBounds, WindowOptions,
     component::{
         TitleBar,
         input::{EditorState, InputState},
@@ -16,7 +17,8 @@ use gpui_kit::{
 };
 use markdown::Markdown;
 use network::{Command, Event, Network};
-use std::{path::PathBuf, time::Duration};
+use pairing::{InvitationQr, InviteAction};
+use std::path::PathBuf;
 use yrs::{Assoc, IndexedSequence, Transact, UndoManager};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -39,6 +41,8 @@ struct State {
     status: String,
     save_error: Option<String>,
     panel: Panel,
+    invitation_qr: Option<InvitationQr>,
+    invite_action: Option<InviteAction>,
     field: Entity<InputState>,
     trash: bool,
     selection: usize,
@@ -102,6 +106,8 @@ impl State {
             status: "On this device".into(),
             save_error: None,
             panel: Panel::Editor,
+            invitation_qr: None,
+            invite_action: None,
             field,
             trash: false,
             selection: 0,
@@ -263,6 +269,7 @@ impl State {
         Ok(())
     }
     fn receive(&mut self, w: &mut Window, c: &mut Context<Self>) {
+        self.hide_inactive_qr(c);
         if let Some(network) = &self.network {
             let peers = network.presence.peers();
             if self.peers != peers {
@@ -275,23 +282,7 @@ impl State {
         }
         while let Some(e) = self.network.as_ref().and_then(|n| n.events.try_recv().ok()) {
             match e {
-                Event::Invitation(code) => {
-                    c.write_to_clipboard(ClipboardItem::new_string(code.clone()));
-                    c.spawn(async move |_, c| {
-                        c.background_executor()
-                            .timer(Duration::from_secs(300))
-                            .await;
-                        c.update(|c| {
-                            if c.read_from_clipboard().and_then(|i| i.text()).as_deref()
-                                == Some(&code)
-                            {
-                                c.write_to_clipboard(ClipboardItem::new_string(String::new()));
-                            }
-                        });
-                    })
-                    .detach();
-                    self.status = "Invitation copied · expires in 5 minutes".into();
-                }
+                Event::Invitation(code) => self.invitation_ready(code, c),
                 Event::Status(v) => self.status = v,
                 Event::Synced(rev) => {
                     if self
@@ -331,6 +322,10 @@ impl State {
     }
     fn show(&mut self, p: Panel, w: &mut Window, c: &mut Context<Self>) {
         self.panel = p;
+        self.invitation_qr = None;
+        if matches!(self.invite_action, Some(InviteAction::Show)) {
+            self.invite_action = None;
+        }
         self.selection = 0;
         self.trash = false;
         if p == Panel::Editor {

@@ -5,6 +5,7 @@ struct DevicesSheet: View {
     let notebook: Notebook
     @State private var invitation = ""
     @State private var copied = false
+    @State private var showCode = false
     @FocusState private var enteringCode: Bool
 
     var body: some View {
@@ -18,16 +19,36 @@ struct DevicesSheet: View {
                 }
             }
             Section {
-                Button(action: model.copyInvitation) {
+                Button {
+                    if showCode && model.invitationURL != nil {
+                        showCode = false
+                    } else {
+                        showCode = true
+                        model.requestInvitation()
+                    }
+                } label: {
+                    Label(showCode && model.invitationURL != nil ? "Hide QR code" : "Show QR code", systemImage: "qrcode")
+                }
+                if showCode, let code = model.invitationURL {
+                    InvitationCodeView(code: code)
+                }
+                Button { model.requestInvitation(copy: true) } label: {
                     Label(copied ? "Invitation copied" : "Copy invitation",
                           systemImage: copied ? "checkmark" : "doc.on.doc")
                 }
             } header: {
                 Text("Invite a device")
             } footer: {
-                Text("Copy an invitation to open this notebook on your other device. It expires in five minutes.")
+                Text("An invitation works once and expires after five minutes.")
             }
             Section {
+                NavigationLink {
+                    ScanInvitationView { code in
+                        model.show(notebook.join(invitation: code))
+                    }
+                } label: {
+                    Label("Scan QR code", systemImage: "qrcode.viewfinder")
+                }
                 TextField("Paste invitation", text: $invitation)
                     .autocorrectionDisabled().textInputAutocapitalization(.never)
                     .focused($enteringCode).submitLabel(.go).onSubmit(join)
@@ -35,10 +56,13 @@ struct DevicesSheet: View {
             } header: {
                 Text("Join a notebook")
             } footer: {
-                Text("Paste the invitation from your other device. Pairing merges both notebooks.")
+                Text("Scan or paste an invitation from your other device. Pairing combines both notebooks.")
             }
         }
         .navigationTitle("Devices")
+        .onChange(of: model.invitationURL) { _, code in
+            if code == nil { showCode = false }
+        }
         .task(id: model.invitationCopiedAt) {
             guard let date = model.invitationCopiedAt else { copied = false; return }
             let remaining = date.addingTimeInterval(3).timeIntervalSinceNow

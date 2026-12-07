@@ -14,6 +14,18 @@ pub enum NotebookError {
     Failed { message: String },
 }
 
+#[derive(uniffi::Record)]
+pub struct PairingInvitation {
+    pub url: String,
+    pub code: String,
+    pub remaining_ms: u64,
+}
+
+#[uniffi::export]
+pub fn is_pairing_invitation(value: String) -> bool {
+    onemd_notebook::network::is_invitation(&value)
+}
+
 #[derive(Clone, Copy, Default, uniffi::Record)]
 pub struct Selection {
     pub start: u32,
@@ -81,7 +93,7 @@ struct Session {
     selection: Selection,
     status: String,
     save_error: Option<String>,
-    invitation: Option<String>,
+    invitation_ready: bool,
 }
 
 impl Session {
@@ -164,7 +176,7 @@ impl Session {
                 Event::Synced(revision) if revision == self.network.changes.revision() => {
                     self.status = "Synced to paired device".into();
                 }
-                Event::Invitation(code) => self.invitation = Some(code),
+                Event::Invitation(_) => self.invitation_ready = true,
                 Event::Synced(_) => {}
             }
         }
@@ -256,7 +268,7 @@ impl Notebook {
             selection: Selection::default(),
             status: "On this device".into(),
             save_error: None,
-            invitation: None,
+            invitation_ready: false,
         };
         session.open_note(note);
         Ok(Arc::new(Self {
@@ -385,8 +397,26 @@ impl Notebook {
         }
     }
 
+    pub fn active_invitation(&self) -> Option<PairingInvitation> {
+        self.session()
+            .network
+            .active_invitation()
+            .map(|invitation| PairingInvitation {
+                remaining_ms: invitation
+                    .expires_at
+                    .saturating_duration_since(std::time::Instant::now())
+                    .as_millis() as u64,
+                url: invitation.url(),
+                code: invitation.code,
+            })
+    }
+
     pub fn take_invitation(&self) -> Option<String> {
-        self.session().invitation.take()
+        let mut session = self.session();
+        if !std::mem::take(&mut session.invitation_ready) {
+            return None;
+        }
+        session.network.active_invitation().map(|i| i.code)
     }
 
     pub fn join(&self, invitation: String) -> EditorFrame {

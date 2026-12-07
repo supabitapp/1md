@@ -1,4 +1,4 @@
-use super::{Command, Panel, State};
+use super::{Command, InviteAction, Panel, State};
 use gpui_kit::{
     assets::IconName as Glyph,
     component::{
@@ -269,33 +269,63 @@ impl State {
                 v_flex()
                     .gap_1()
                     .child(
-                        h_flex()
-                            .justify_between()
-                            .gap_2()
-                            .child(
-                                div()
-                                    .text_sm()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child("Invite a desktop"),
-                            )
-                            .child(
-                                Button::new("invite")
-                                    .outline()
-                                    .small()
-                                    .icon(Icon::new(Glyph::Copy))
-                                    .label("Copy invitation")
-                                    .on_click(c.listener(|s, _, _, c| {
-                                        s.command(Command::Invite);
-                                        c.notify();
-                                    })),
-                            ),
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Invite a device"),
                     )
                     .child(
                         div()
                             .text_sm()
                             .text_color(c.theme().muted_foreground)
-                            .child("Paste the invitation into 1md on your other desktop."),
-                    ),
+                            .child("Scan the code in 1md on your phone, or copy the invitation."),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                Button::new("show-qr")
+                                    .outline()
+                                    .small()
+                                    .label(if self.invitation_qr.is_some() {
+                                        "Hide QR code"
+                                    } else {
+                                        "Show QR code"
+                                    })
+                                    .on_click(c.listener(|s, _, _, c| {
+                                        if s.invitation_qr.take().is_some() {
+                                            c.notify();
+                                        } else {
+                                            s.request_invitation(InviteAction::Show, c);
+                                        }
+                                    })),
+                            )
+                            .child(
+                                Button::new("invite")
+                                    .ghost()
+                                    .small()
+                                    .icon(Icon::new(Glyph::Copy))
+                                    .label("Copy invitation")
+                                    .on_click(c.listener(|s, _, _, c| {
+                                        s.request_invitation(InviteAction::Copy, c)
+                                    })),
+                            ),
+                    )
+                    .when_some(self.invitation_qr.as_ref(), |column, qr| {
+                        column.child(
+                            v_flex()
+                                .items_center()
+                                .gap_1()
+                                .pt_2()
+                                .child(qr.image())
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(c.theme().muted_foreground)
+                                        .child("Single use · expires in 5 minutes"),
+                                ),
+                        )
+                    }),
             )
             .child(
                 v_flex()

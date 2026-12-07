@@ -77,7 +77,16 @@ and heading navigation. The standalone app saves to files. Run
 
 ## Mobile
 
-On iPhone, open **More actions → Devices** and join with an invitation copied from the desktop. Paired devices exchange edits and cursor positions while both apps are open. Reopening the phone app catches up on offline edits.
+To pair an iPhone, open **Devices → Show QR code** on the desktop notebook or
+**More actions → Devices → Show QR code** on another iPhone. On the joining
+iPhone, open **More actions → Devices → Scan QR code**. Point the camera at
+the code or choose a screenshot from Photos or Files, then tap **Join notebook**.
+Opening the QR code’s link on iPhone takes you to the same confirmation.
+You can also copy and paste the invitation. Each invitation works once and
+expires after five minutes. Joining combines both notebooks.
+
+Paired devices exchange edits and cursor positions while both apps are open.
+Reopening the phone app catches up on offline edits.
 
 Tap **Formatting** in the navigation bar or use the controls above the keyboard
 to style the current selection. The editor reveals Markdown on the line you're
