@@ -14,6 +14,7 @@ anyhow = "1"
 base64 = "0.22"
 pulldown-cmark = { version = "0.13", default-features = false }
 dirs = "6"
+gethostname = "1"
 iroh = "1.6"
 rand = "0.10"
 rusqlite = { version = "0.38", features = ["bundled"] }

@@ -1,3 +1,4 @@
+use crate::presence::Presence;
 use anyhow::{Context, Result, bail, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use iroh::{
@@ -48,6 +49,7 @@ pub struct Network {
     pub commands: channel::UnboundedSender<Command>,
     pub events: mpsc::Receiver<Event>,
     pub changes: Changes,
+    pub presence: Presence,
 }
 #[derive(Clone)]
 pub struct Changes {
@@ -82,6 +84,8 @@ impl Network {
     pub fn start(dir: PathBuf, doc: Doc, wake: channel::Sender<()>) -> Self {
         let (commands, rx) = channel::unbounded_channel();
         let (tx, events) = mpsc::sync_channel(256);
+        let presence = Presence::new(wake.clone());
+        let session_presence = presence.clone();
         let notify = Notify { tx, wake };
         let changes = Changes {
             tx: broadcast::channel(256).0,
@@ -94,13 +98,21 @@ impl Network {
                     .worker_threads(2)
                     .enable_all()
                     .build()?;
-                rt.block_on(run_network(dir, doc, rx, outgoing, notify.clone()))
+                rt.block_on(run_network(
+                    dir,
+                    doc,
+                    rx,
+                    outgoing,
+                    notify.clone(),
+                    session_presence,
+                ))
             };
             if let Err(e) = run() {
                 let _ = notify.send(Event::Status(format!("Sync unavailable · {e}")));
             }
         });
         Self {
+            presence,
             commands,
             events,
             changes,
@@ -168,6 +180,7 @@ struct Session {
     trust: Arc<Mutex<Trust>>,
     changes: Changes,
     notify: Notify,
+    presence: Presence,
 }
 impl Session {
     fn trust(&self) -> std::sync::MutexGuard<'_, Trust> {
@@ -241,6 +254,7 @@ impl Session {
         mut recv: iroh::endpoint::RecvStream,
     ) -> Result<()> {
         let id = conn.remote_id();
+        let link = self.presence.open_link();
         *self.trust().connected.entry(id).or_default() += 1;
         let result: Result<()> = async {
             let mut updates = self.changes.tx.subscribe();
@@ -286,11 +300,17 @@ impl Session {
                     }
                 }
             };
-            let outcome: Result<()> = tokio::select! { r=writer => r, r=reader => r };
-            outcome?;
-            Ok(())
+            let document = async {
+                tokio::select! { r=writer => r, r=reader => r }
+            };
+            let mut document = std::pin::pin!(document);
+            tokio::select! {
+                result = &mut document => result,
+                _ = self.presence.exchange(&conn, link) => document.await,
+            }
         }
         .await;
+        self.presence.disconnect(&conn, link);
         conn.close(0u32.into(), b"closed");
         let empty = {
             let mut trust = self.trust();
@@ -330,6 +350,7 @@ async fn run_network(
     mut commands: channel::UnboundedReceiver<Command>,
     changes: Changes,
     notify: Notify,
+    presence: Presence,
 ) -> Result<()> {
     let (trust, key) = Trust::open(dir)?;
     let ep = Endpoint::builder(presets::N0)
@@ -343,6 +364,7 @@ async fn run_network(
         trust: Arc::new(Mutex::new(trust)),
         changes,
         notify,
+        presence,
     };
     let mut retry = tokio::time::interval(Duration::from_secs(5));
     let mut dialing = HashSet::new();

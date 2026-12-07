@@ -18,6 +18,12 @@ including future notes and edits. Each paired desktop keeps its own copy.
 The footer confirms when a peer has saved your changes. If the other desktop
 is offline, the two catch up the next time they are running together.
 
+When two paired desktops have the same note open, each sees the other's
+colored cursor and selection. Hover over a cursor to see the device name.
+Open **Devices → Jump to [device name]** to move to its current note and
+cursor once. You can then keep editing independently. Cursor positions travel
+over the live connection and expire when a device goes away.
+
 Cargo package names can't start with a digit, so the crate, the Swift module
 and the Kotlin package are `onemd`; the binary and the app's name are `1md`.
 

@@ -1,7 +1,9 @@
 extern crate gpui_kit as gpui;
 mod book;
+mod cursors;
 mod markdown;
 mod network;
+mod presence;
 mod view;
 
 use book::Book;
@@ -33,6 +35,9 @@ struct State {
     undo: UndoManager,
     decorations: gpui::component::input::TextDecorationCollection,
     network: Option<Network>,
+    peers: std::collections::BTreeMap<iroh::EndpointId, presence::Location>,
+    carets: Vec<(iroh::EndpointId, String, usize)>,
+    peer_selections: gpui::component::input::RangeDecorationCollection,
     status: String,
     save_error: Option<String>,
     panel: Panel,
@@ -55,6 +60,8 @@ impl State {
                 .placeholder("Start writing…")
         });
         let decorations = editor.update(cx, |e, c| e.create_decorations_collection(vec![], c));
+        let peer_selections =
+            editor.update(cx, |e, c| e.create_range_decorations_collection(vec![], c));
         let field = cx.new(|cx| InputState::new(window, cx));
         let subscriptions = vec![
             cx.observe_in(&editor, window, |s, _, w, c| {
@@ -85,6 +92,9 @@ impl State {
         });
         let mut s = Self {
             decorations,
+            peer_selections,
+            peers: Default::default(),
+            carets: vec![],
             book,
             active: String::new(),
             editor,
@@ -154,7 +164,8 @@ impl State {
         self.decorations
             .set(std::mem::take(&mut doc.decorations), c);
         self.markdown = doc;
-        c.notify();
+        self.publish_cursor(c);
+        self.refresh_cursors(c);
     }
     fn positions(&self, c: &App) -> [usize; 2] {
         let e = self.editor.read(c);
@@ -188,6 +199,7 @@ impl State {
                 self.present(self.markdown.source.clone(), pos, w, c);
             }
         }
+        self.publish_cursor(c);
     }
     fn edit(&mut self, text: String, pos: [usize; 2], w: &mut Window, c: &mut Context<Self>) {
         if self.active.is_empty() {
@@ -244,6 +256,8 @@ impl State {
                     })
                 };
                 self.present(text, pos, w, c);
+            } else {
+                self.refresh_cursors(c);
             }
         }
         self.save();
@@ -251,6 +265,13 @@ impl State {
         Ok(())
     }
     fn receive(&mut self, w: &mut Window, c: &mut Context<Self>) {
+        if let Some(network) = &self.network {
+            let peers = network.presence.peers();
+            if self.peers != peers {
+                self.peers = peers;
+                self.refresh_cursors(c);
+            }
+        }
         if self.composing(w, c) {
             return;
         }

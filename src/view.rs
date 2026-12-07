@@ -190,17 +190,33 @@ impl State {
             .child(
                 h_flex()
                     .justify_between()
-                    .child(
-                        div()
-                            .text_lg()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("Pair a device"),
-                    )
+                    .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(
+                        if self.peers.is_empty() {
+                            "Pair a device"
+                        } else {
+                            "Devices"
+                        },
+                    ))
                     .child(
                         tool("dismiss", "Close", Glyph::X)
                             .on_click(c.listener(|s, _, w, c| s.show(Panel::Editor, w, c))),
                     ),
             )
+            .children(self.peers.iter().filter_map(|(&id, peer)| {
+                let cursor = peer.cursor.as_ref()?;
+                if !self.book.flag("notes", &cursor.note)
+                    || self.book.flag("trash", &cursor.note)
+                    || cursor.resolve(&self.book).is_none()
+                {
+                    return None;
+                }
+                Some(
+                    Button::new(SharedString::from(id.to_string()))
+                        .ghost()
+                        .label(format!("Jump to {}", peer.name))
+                        .on_click(c.listener(move |s, _, w, c| s.jump_to_peer(id, w, c))),
+                )
+            }))
             .child(
                 div()
                     .text_sm()
@@ -359,7 +375,17 @@ impl Render for State {
                 }
             }))
             .child(toolbar)
-            .child(div().flex_1().min_h_0().px_6().pt_5().child(editor))
+            .child(
+                div()
+                    .relative()
+                    .overflow_hidden()
+                    .flex_1()
+                    .min_h_0()
+                    .px_6()
+                    .pt_5()
+                    .child(editor)
+                    .child(self.cursor_overlay()),
+            )
             .child(
                 h_flex()
                     .justify_between()
