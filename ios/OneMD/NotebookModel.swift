@@ -1,3 +1,4 @@
+import MarkdownEditing
 import Observation
 import UIKit
 
@@ -12,6 +13,7 @@ private final class NetworkListener: NotebookListener {
 @Observable @MainActor
 final class NotebookModel {
     private(set) var notebook: Notebook?
+    var isEditing = false
     private(set) var frame: EditorFrame?
     private(set) var failure: String?
     private(set) var invitationCopiedAt: Date?
@@ -63,6 +65,25 @@ final class NotebookModel {
     private func commit(_ view: NoteTextView) {
         guard let notebook, let frame, !view.text.utf8.elementsEqual(frame.text.utf8) else { return }
         show(notebook.edit(text: view.text, selection: view.selection))
+    }
+
+    func apply(_ command: MarkdownCommand) {
+        guard let editor, let notebook else { return }
+        finishInput()
+        guard let frame, let edit = command.edit(in: frame.text, selection: editor.selectedRange) else { return }
+        let text = (frame.text as NSString).replacingCharacters(in: edit.range, with: edit.text)
+        let selection = Selection(start: UInt32(clamping: edit.selection.location), end: UInt32(clamping: NSMaxRange(edit.selection)))
+        show(notebook.edit(text: text, selection: selection))
+        editor.becomeFirstResponder()
+        editor.scrollRangeToVisible(editor.selectedRange)
+    }
+
+    func jump(to heading: DocumentHeading) {
+        guard let editor, let frame,
+              MarkdownPage(frame.text).headings.contains(where: { $0.range == heading.range && $0.title == heading.title }) else { return }
+        editor.selectedRange = NSRange(location: heading.textStart, length: 0)
+        moved(editor)
+        editor.scrollRangeToVisible(heading.range)
     }
 
     func copyInvitation() {

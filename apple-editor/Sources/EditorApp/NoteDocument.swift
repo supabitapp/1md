@@ -49,11 +49,10 @@ final class NoteDocument: NSDocument {
         view.autoresizingMask = [.width]
         view.textContainer?.widthTracksTextView = true
         scroll.documentView = view
-        window.contentView = scroll
         editor = view
         view.setup(self)
+        addWindowController(DocumentWindow(window: window, scroll: scroll, editor: view))
         window.center()
-        addWindowController(NSWindowController(window: window))
         window.makeFirstResponder(view)
     }
 }

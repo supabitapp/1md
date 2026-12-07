@@ -20,6 +20,7 @@ for sub in [
                   ("Save", "saveDocument:", "s"), ("Save As…", "saveDocumentAs:", "S")]),
     menu("Edit", [("Undo", "undo:", "z"), ("Redo", "redo:", "Z"), ("Cut", "cut:", "x"), ("Copy", "copy:", "c"),
                   ("Paste", "paste:", "v"), ("Select All", "selectAll:", "a")]),
+    menu("Format", [("Bold", "formatBold:", "b"), ("Italic", "formatItalic:", "i")]),
     menu("View", [("Toggle Markdown Source", "toggleSource:", "M")])
 ] {
     let item = main.addItem(withTitle: sub.title, action: nil, keyEquivalent: "")

@@ -4,6 +4,9 @@ options:
   bundleIdPrefix: com.example
   deploymentTarget:
     iOS: "18.0"
+packages:
+  OneMDEditor:
+    path: ../apple-editor
 settings:
   base:
     SWIFT_VERSION: 6.0
@@ -17,6 +20,8 @@ targets:
       - OneMD
       - Generated/onemd_mobile.swift
     dependencies:
+      - package: OneMDEditor
+        product: MarkdownEditing
       - framework: Generated/Notebook.xcframework
         embed: false
       - sdk: Network.framework

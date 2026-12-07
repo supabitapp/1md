@@ -1,7 +1,7 @@
 import Foundation
 import Markdown
 
-public struct TableCell: Equatable {
+public struct TableCell: Equatable, Sendable {
     public private(set) var text = ""
     public private(set) var styles: [StyledRange] = []
 

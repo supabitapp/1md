@@ -1,7 +1,8 @@
 #!/bin/bash
 set -eu
 editor_dir=$(cd "$(dirname "$0")" && pwd)
-swift build --package-path "$editor_dir"
+sdk_version=$(xcrun --sdk macosx --show-sdk-version)
+swift build --package-path "$editor_dir" -Xlinker -platform_version -Xlinker macos -Xlinker 14.0 -Xlinker "$sdk_version"
 bin_dir=$(swift build --package-path "$editor_dir" --show-bin-path)
 bundle="$editor_dir/.build/1md.app"
 mkdir -p "$bundle/Contents/MacOS"

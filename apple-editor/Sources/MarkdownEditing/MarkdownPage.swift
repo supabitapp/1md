@@ -5,23 +5,32 @@ public enum TextStyle: Equatable, Sendable {
     case heading(Int), strong, emphasis, strike, underline, highlight, footnote, code, codeBlock, syntax(String), listItem, completed, quote, link(String), tag
 }
 
-public struct StyledRange: Equatable {
+public struct StyledRange: Equatable, Sendable {
     public let range: NSRange
     public let style: TextStyle
 }
 
-public enum Marker: Equatable {
+public enum Marker: Equatable, Sendable {
     case hidden, literal(String), bullet, quoteBar, formula(String, block: Bool), diagram(String), task(Bool), rule, table([[TableCell]], [Alignment]), image(String, String)
-    public enum Alignment: Equatable { case left, center, right }
+    public enum Alignment: Equatable, Sendable { case left, center, right }
 }
 
-public struct SourceMarker: Equatable {
+public struct SourceMarker: Equatable, Sendable {
     public let range: NSRange
     public let kind: Marker
     let reveal: NSRange?
 }
 
+public struct DocumentHeading: Identifiable {
+    public let title: String
+    public let level: Int
+    public let range: NSRange
+    public let textStart: Int
+    public var id: Int { range.location }
+}
+
 public struct MarkdownPage {
+    public private(set) var headings: [DocumentHeading] = []
     public let source: String
     public private(set) var styles: [StyledRange] = []
     public private(set) var markers: [SourceMarker] = []
@@ -88,6 +97,8 @@ public struct MarkdownPage {
         let content = childRanges.first.flatMap { first in childRanges.last.map { NSUnionRange(first, $0) } }
         switch node {
         case let heading as Heading:
+            headings.append(DocumentHeading(title: heading.plainText, level: heading.level, range: span,
+                                            textStart: content?.location ?? NSMaxRange(span)))
             style(span, .heading(heading.level))
             if let content { delimiters(span, inner: content) }
         case is Strong, is Emphasis, is Strikethrough:

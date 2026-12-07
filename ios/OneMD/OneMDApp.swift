@@ -17,7 +17,7 @@ struct OneMDApp: App {
 }
 
 private enum Panel: String, Identifiable {
-    case notes, devices
+    case notes, devices, outline
     var id: Self { self }
 }
 
@@ -31,28 +31,30 @@ private struct NotebookView: View {
             if let notebook = model.notebook, let frame = model.frame {
                 NoteEditor(model: model)
                     .safeAreaInset(edge: .bottom, spacing: 0) {
-                        Button {
-                            model.finishInput()
-                            panel = .devices
-                        } label: {
-                            HStack(spacing: 8) {
-                                Image(systemName: "laptopcomputer.and.iphone")
-                                Text(frame.status)
-                                Spacer(minLength: 8)
-                                if !frame.peers.isEmpty {
-                                    Image(systemName: "person.2.fill")
-                                    Text(frame.peers.map(\.device).joined(separator: ", ")).lineLimit(1)
+                        if !model.isEditing {
+                            Button {
+                                model.finishInput()
+                                panel = .devices
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: "laptopcomputer.and.iphone")
+                                    Text(frame.status)
+                                    Spacer(minLength: 8)
+                                    if !frame.peers.isEmpty {
+                                        Image(systemName: "person.2.fill")
+                                        Text(frame.peers.map(\.device).joined(separator: ", ")).lineLimit(1)
+                                    }
                                 }
+                                .font(.footnote).foregroundStyle(.secondary)
+                                .padding(.horizontal, 22).frame(minHeight: 44)
+                                .contentShape(Rectangle())
                             }
-                            .font(.footnote).foregroundStyle(.secondary)
-                            .padding(.horizontal, 22).frame(minHeight: 44)
-                            .contentShape(Rectangle())
+                            .buttonStyle(.plain)
+                            .accessibilityHint("Opens devices")
+                            .overlay(alignment: .top) { Divider() }
                         }
-                        .buttonStyle(.plain)
-                        .accessibilityHint("Opens devices")
-                        .overlay(alignment: .top) { Divider() }
                     }
-                    .navigationTitle("1md")
+                    .navigationTitle(noteTitle(frame.text))
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
                         ToolbarItem(placement: .topBarLeading) {
@@ -62,12 +64,18 @@ private struct NotebookView: View {
                             }
                         }
                         ToolbarItemGroup(placement: .topBarTrailing) {
-                            Button("New note", systemImage: "square.and.pencil") {
-                                model.finishInput()
-                                model.show(notebook.create())
-                                model.editor?.becomeFirstResponder()
-                            }
+                            FormattingMenu(apply: model.apply)
                             Menu {
+                                Button("New note", systemImage: "square.and.pencil") {
+                                    model.finishInput()
+                                    model.show(notebook.create())
+                                    model.editor?.becomeFirstResponder()
+                                }
+                                Button("Outline", systemImage: "list.bullet.indent") {
+                                    model.finishInput()
+                                    panel = .outline
+                                }
+                                Divider()
                                 Button("Undo", systemImage: "arrow.uturn.backward") {
                                     model.finishInput()
                                     model.show(notebook.history(redo: false))
@@ -89,6 +97,11 @@ private struct NotebookView: View {
                         NavigationStack {
                             Group {
                                 switch sheet {
+                                case .outline:
+                                    NoteOutline(source: frame.text) { heading in
+                                        panel = nil
+                                        model.jump(to: heading)
+                                    }
                                 case .notes: NotesSheet(model: model, notebook: notebook)
                                 case .devices: DevicesSheet(model: model, notebook: notebook)
                                 }
@@ -99,6 +112,7 @@ private struct NotebookView: View {
                                 }
                             }
                         }
+                        .presentationDetents(sheet == .outline ? [.medium, .large] : [.large])
                     }
             } else if let error = model.failure {
                 ContentUnavailableView {
@@ -110,5 +124,13 @@ private struct NotebookView: View {
                 }
             }
         }
+    }
+
+    private func noteTitle(_ source: String) -> String {
+        for line in source.lazy.split(whereSeparator: \.isNewline) {
+            let title = String(line).trimmingCharacters(in: .whitespaces).drop(while: { $0 == "#" }).trimmingCharacters(in: .whitespaces)
+            if !title.isEmpty { return String(title.prefix(80)) }
+        }
+        return "Untitled"
     }
 }

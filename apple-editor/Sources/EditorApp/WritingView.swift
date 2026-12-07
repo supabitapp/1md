@@ -5,6 +5,30 @@ import MarkdownEditing
 final class WritingView: NSTextView, NSTextViewDelegate {
     weak var note: NoteDocument?
     private let illustrations = Illustrations()
+    var documentChanged: (() -> Void)?
+    var headings: [DocumentHeading] { page.headings }
+
+    @objc func formatBold(_ sender: Any?) { apply(.bold) }
+    @objc func formatItalic(_ sender: Any?) { apply(.italic) }
+
+    func apply(_ command: MarkdownCommand) {
+        window?.makeFirstResponder(self)
+        if hasMarkedText() { unmarkText() }
+        let selection = projection.sourceRange(selectedRange())
+        guard let edit = command.edit(in: page.source, selection: selection) else { return }
+        note?.replace(edit.range, with: edit.text, selection: edit.selection, previous: selection)
+        scrollRangeToVisible(selectedRange())
+    }
+
+    func jump(_ heading: DocumentHeading) {
+        window?.makeFirstResponder(self)
+        if hasMarkedText() { unmarkText() }
+        guard page.headings.contains(where: { $0.range == heading.range }) else { return }
+        initialPresentation = false
+        render(selection: NSRange(location: heading.textStart, length: 0), force: true)
+        scrollRangeToVisible(selectedRange())
+    }
+
     private var page = MarkdownPage("")
     private var projection = Projection(MarkdownPage(""))
     private var rendering = false
@@ -95,6 +119,7 @@ final class WritingView: NSTextView, NSTextViewDelegate {
         initialPresentation = false
         page = MarkdownPage(source)
         render(selection: selection, force: true)
+        documentChanged?()
     }
 
     @objc func toggleSource(_ sender: Any?) {

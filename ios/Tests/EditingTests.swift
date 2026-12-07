@@ -48,6 +48,40 @@ final class EditingTests: XCTestCase {
         XCTAssertEqual(notebook.notes(deleted: false, query: "BINOCULARS").first?.preview, "Bring binoculars.")
     }
 
+    func testMarkdownMarkersRevealOnTheSelectedLineAndPreserveSource() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let model = NotebookModel(directory: directory)
+        let notebook = try XCTUnwrap(model.notebook)
+        let view = NoteTextView()
+        view.configureTypography()
+        view.model = model
+        model.editor = view
+        let source = "# Coast 🌊\n\n- [ ] Bring **water**"
+        model.show(notebook.edit(text: source, selection: Selection(start: 0, end: 0)))
+        let layout = view.layoutManager
+        func hidden(_ offset: Int) -> Bool {
+            layout.propertyForGlyph(at: layout.glyphIndexForCharacter(at: offset)).contains(.null)
+        }
+        XCTAssertTrue(hidden(0))
+        let bracket = (source as NSString).range(of: "[").location
+        XCTAssertTrue(hidden(bracket))
+        let dash = (source as NSString).range(of: "- [ ]").location
+        let glyph = layout.glyphIndexForCharacter(at: dash)
+        XCTAssertNotEqual(layout.glyph(at: glyph), 0)
+        XCTAssertGreaterThan(layout.boundingRect(forGlyphRange: NSRange(location: glyph, length: 1), in: view.textContainer).width, 5)
+        let window = try XCTUnwrap((UIApplication.shared.connectedScenes.first as? UIWindowScene)?.keyWindow)
+        window.addSubview(view)
+        defer { view.removeFromSuperview() }
+        view.becomeFirstResponder()
+        view.selectedRange = NSRange(location: bracket, length: 0)
+        view.updateRevealedLines()
+        XCTAssertFalse(hidden(bracket))
+        XCTAssertTrue(hidden(0))
+        XCTAssertEqual(view.text, source)
+        XCTAssertEqual(view.selectedRange.location, bracket)
+    }
+
     func testConcurrentEmojiEditsSelectionCompositionAndReopen() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -119,5 +153,17 @@ final class EditingTests: XCTestCase {
         model.typed(view)
         peer = try Notebook.open(directory: peerDir, listener: SilentListener())
         try await waitFor { peer?.refresh().text == merged + "!" }
+
+        view.selectedRange = (view.text as NSString).range(of: "coast")
+        model.apply(.bold)
+        let formatted = (merged + "!").replacingOccurrences(of: "coast", with: "**coast**")
+        try await waitFor { peer?.refresh().text == formatted && view.text == formatted }
+        XCTAssertEqual(view.selectedRange, (formatted as NSString).range(of: "coast"))
+        try await waitFor {
+            let font = view.textStorage.attribute(.font, at: view.selectedRange.location, effectiveRange: nil) as? UIFont
+            return font?.fontDescriptor.symbolicTraits.contains(.traitBold) == true
+        }
+        model.apply(.bold)
+        try await waitFor { peer?.refresh().text == merged + "!" && view.text == merged + "!" }
     }
 }

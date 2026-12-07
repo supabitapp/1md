@@ -66,17 +66,23 @@ later and npm. The first build downloads the parser and rendering libraries.
 The app opens local UTF-8 Markdown files with native Open, Save, and Undo.
 Click a checkbox to toggle it. Click a rendered table, formula, or diagram to
 edit its source. Press ⌘⇧M to show the entire document's Markdown.
+Use **Formatting** in the title bar to show the formatting controls. **Document
+outline** opens a sidebar where you can jump to a heading.
 
 The `MarkdownEditing` Swift package target supports macOS 14+ and iOS 18+.
 It maps selections and edits between the visible text and the Markdown using
-UTF-16 offsets. The Mac window uses AppKit. An iPhone view can use the same
-target with UIKit and pass source selections to the existing Rust notebook
-bridge. The standalone app currently saves to files. Run
+UTF-16 offsets. The AppKit editor and iPhone app share formatting commands
+and heading navigation. The standalone app saves to files. Run
 `swift test --package-path apple-editor` to check editing and range mapping.
 
 ## Mobile
 
 On iPhone, open **More actions → Devices** and join with an invitation copied from the desktop. Paired devices exchange edits and cursor positions while both apps are open. Reopening the phone app catches up on offline edits.
+
+Tap **Formatting** in the navigation bar or use the controls above the keyboard
+to style the current selection. The editor reveals Markdown on the line you're
+editing. Tap a checkbox to mark a task complete. **More actions → Outline**
+lists the note's headings. Tap one to move the insertion point there.
 
 - `ios/` uses SwiftUI and a native text view. It accesses the same Rust notebook as the desktop app through UniFFI. [XcodeGen](https://github.com/yonaskolb/XcodeGen)
   generates `OneMD.xcodeproj` from `project.yml`; edit `project.yml`, not
