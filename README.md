@@ -59,6 +59,21 @@ only restore), runs `mise run ci` on all three OSes, and uploads desktop renders
 On Linux, install the [GPUI Kit build dependencies](https://gpui-kit.com/docs/installation).
 Headless rendering also needs a Vulkan driver such as Mesa lavapipe.
 
+## Standalone Mac editor
+
+Run `./apple-editor/run.sh apple-editor/Example.md` on macOS with Swift 6.2 or
+later and npm. The first build downloads the parser and rendering libraries.
+The app opens local UTF-8 Markdown files with native Open, Save, and Undo.
+Click a checkbox to toggle it. Click a rendered table, formula, or diagram to
+edit its source. Press ⌘⇧M to show the entire document's Markdown.
+
+The `MarkdownEditing` Swift package target supports macOS 14+ and iOS 18+.
+It maps selections and edits between the visible text and the Markdown using
+UTF-16 offsets. The Mac window uses AppKit. An iPhone view can use the same
+target with UIKit and pass source selections to the existing Rust notebook
+bridge. The standalone app currently saves to files. Run
+`swift test --package-path apple-editor` to check editing and range mapping.
+
 ## Mobile
 
 On iPhone, open **More actions → Devices** and join with an invitation copied from the desktop. Paired devices exchange edits and cursor positions while both apps are open. Reopening the phone app catches up on offline edits.

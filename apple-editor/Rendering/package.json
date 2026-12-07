@@ -1,0 +1,9 @@
+{
+  "name": "onemd-document-renderers",
+  "private": true,
+  "dependencies": {
+    "mathjax": "3.2.2",
+    "mermaid": "11.17.2",
+    "prismjs": "1.30.0"
+  }
+}
