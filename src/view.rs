@@ -2,7 +2,7 @@ use super::{Command, Panel, State};
 use gpui_kit::{
     assets::IconName as Glyph,
     component::{
-        ActiveTheme, Icon, Sizable, TitleBar,
+        ActiveTheme, Disableable, Icon, Selectable, Sizable, TitleBar,
         button::{Button, ButtonVariants},
         h_flex,
         input::{self, Editor, Input},
@@ -35,36 +35,68 @@ fn title(source: &str) -> &str {
 fn tool(id: impl Into<ElementId>, label: &'static str, icon: Glyph) -> Button {
     Button::new(id)
         .ghost()
-        .small()
+        .w(px(40.))
+        .h(px(32.))
+        .flex_shrink_0()
         .icon(Icon::new(icon))
         .accessibility_label(label)
         .tooltip(label)
 }
 
+fn character_count(body: &str) -> String {
+    let n = body.chars().count();
+    format!("{n} character{}", if n == 1 { "" } else { "s" })
+}
+
 impl State {
-    fn picker(&self, c: &mut Context<Self>) -> Div {
+    fn picker(&self, height: Pixels, c: &mut Context<Self>) -> Div {
         let ids = self.notes(c);
         let mut rows = v_flex()
             .id("note-results")
             .track_scroll(&self.list_scroll)
-            .max_h(px(272.))
+            .max_h((height - px(174.)).min(px(310.)))
             .overflow_y_scroll()
-            .p_1();
+            .px_2()
+            .pb_2();
         if ids.is_empty() {
+            let (heading, hint) = if !self.field.read(c).value().is_empty() {
+                (
+                    "No matching notes",
+                    "Try another word from the title or text.",
+                )
+            } else if self.trash {
+                ("Trash is empty", "Deleted notes appear here for recovery.")
+            } else {
+                ("No notes yet", "Create a note to start writing.")
+            };
             rows = rows.child(
-                div()
-                    .p_3()
-                    .text_sm()
-                    .text_color(c.theme().muted_foreground)
-                    .child(if self.trash {
-                        "No deleted notes"
-                    } else {
-                        "No matching notes"
-                    }),
+                v_flex()
+                    .items_center()
+                    .justify_center()
+                    .gap_1()
+                    .py_4()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child(heading),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(c.theme().muted_foreground)
+                            .child(hint),
+                    ),
             );
         }
         for (i, id) in ids.into_iter().enumerate() {
             let body = self.book.content(&id);
+            let mut lines = body.lines().map(str::trim).filter(|line| !line.is_empty());
+            lines.next();
+            let preview = lines
+                .next()
+                .map(str::to_owned)
+                .unwrap_or_else(|| character_count(&body));
             let pinned = self.book.flag("pins", &id);
             let open = id.clone();
             let pin = id.clone();
@@ -75,7 +107,7 @@ impl State {
                 .gap_1()
                 .rounded_md()
                 .when(self.selection == i, |d| d.bg(c.theme().accent))
-                .hover(|d| d.bg(c.theme().accent))
+                .when(self.selection != i, |d| d.hover(|d| d.bg(c.theme().muted)))
                 .child(
                     v_flex()
                         .id(("open", i))
@@ -84,6 +116,8 @@ impl State {
                         .min_w_0()
                         .flex_1()
                         .py_2()
+                        .px_1()
+                        .gap(px(2.))
                         .cursor_pointer()
                         .child(
                             div()
@@ -96,7 +130,8 @@ impl State {
                             div()
                                 .text_xs()
                                 .text_color(c.theme().muted_foreground)
-                                .child(format!("{} characters", body.chars().count())),
+                                .truncate()
+                                .child(preview),
                         )
                         .on_click(c.listener(move |s, _, w, c| s.activate(open.clone(), w, c))),
                 );
@@ -108,16 +143,14 @@ impl State {
             } else {
                 line = line
                     .child(
-                        tool(
-                            ("pin", i),
-                            if pinned { "Unpin" } else { "Pin" },
-                            if pinned { Glyph::PinOff } else { Glyph::Pin },
-                        )
-                        .on_click(c.listener(move |s, _, _, c| {
-                            s.book.set_flag("pins", &pin, !pinned);
-                            s.save();
-                            c.notify();
-                        })),
+                        tool(("pin", i), if pinned { "Unpin" } else { "Pin" }, Glyph::Pin)
+                            .toggled(pinned)
+                            .selected(pinned)
+                            .on_click(c.listener(move |s, _, _, c| {
+                                s.book.set_flag("pins", &pin, !pinned);
+                                s.save();
+                                c.notify();
+                            })),
                     )
                     .child(
                         tool(("trash", i), "Move to trash", Glyph::Trash).on_click(c.listener(
@@ -139,7 +172,8 @@ impl State {
         v_flex()
             .child(
                 h_flex()
-                    .px_3()
+                    .px_4()
+                    .h(px(50.))
                     .gap_2()
                     .border_b_1()
                     .border_color(c.theme().border)
@@ -150,10 +184,28 @@ impl State {
                     )
                     .child(
                         Input::new(&self.field)
-                            .aria_label("Search notes")
+                            .aria_label(if self.trash {
+                                "Search deleted notes"
+                            } else {
+                                "Search notes"
+                            })
                             .appearance(false)
                             .bordered(false),
                     ),
+            )
+            .child(
+                div()
+                    .px_4()
+                    .pt_2()
+                    .pb_1()
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(c.theme().muted_foreground)
+                    .child(if self.trash {
+                        "Recently deleted"
+                    } else {
+                        "Notes"
+                    }),
             )
             .child(rows)
             .child(
@@ -161,83 +213,197 @@ impl State {
                     .justify_between()
                     .border_t_1()
                     .border_color(c.theme().border)
-                    .p_1()
+                    .bg(c.theme().muted.opacity(0.4))
+                    .px_2()
+                    .py_1()
                     .child(
                         Button::new("deleted")
                             .ghost()
                             .small()
+                            .icon(Icon::new(if self.trash {
+                                Glyph::ArrowLeft
+                            } else {
+                                Glyph::Trash
+                            }))
                             .label(if self.trash {
                                 "All notes"
                             } else {
                                 "Recently deleted"
                             })
-                            .on_click(c.listener(|s, _, _, c| {
+                            .on_click(c.listener(|s, _, w, c| {
                                 s.trash = !s.trash;
+                                s.field.update(c, |field, c| {
+                                    field.set_value("", w, c);
+                                    field.set_placeholder(
+                                        if s.trash {
+                                            "Search deleted notes…"
+                                        } else {
+                                            "Search notes…"
+                                        },
+                                        w,
+                                        c,
+                                    );
+                                });
+                                s.field.focus_handle(c).focus(w, c);
+                                s.list_scroll.scroll_to_item(0);
                                 s.selection = 0;
                                 c.notify();
                             })),
                     )
                     .child(
-                        tool("create-note", "New note", Glyph::Plus)
+                        Button::new("create-note")
+                            .ghost()
+                            .small()
+                            .icon(Icon::new(Glyph::Plus))
+                            .label("New note")
                             .on_click(c.listener(|s, _, w, c| s.create(w, c))),
                     ),
             )
     }
-    fn devices(&self, c: &mut Context<Self>) -> Div {
-        v_flex()
-            .p_5()
+    fn devices(&self, height: Pixels, c: &mut Context<Self>) -> Div {
+        let mut body = v_flex()
             .gap_3()
+            .px_4()
+            .py_3()
+            .child(
+                v_flex()
+                    .gap_1()
+                    .child(
+                        h_flex()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child("Invite a desktop"),
+                            )
+                            .child(
+                                Button::new("invite")
+                                    .outline()
+                                    .small()
+                                    .icon(Icon::new(Glyph::Copy))
+                                    .label("Copy invitation")
+                                    .on_click(c.listener(|s, _, _, c| {
+                                        s.command(Command::Invite);
+                                        c.notify();
+                                    })),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(c.theme().muted_foreground)
+                            .child("Paste the invitation into 1md on your other desktop."),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .gap_2()
+                    .border_t_1()
+                    .border_color(c.theme().border)
+                    .pt_3()
+                    .child(
+                        div()
+                            .text_sm()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Join with an invitation"),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(Input::new(&self.field).aria_label("Invitation")),
+                            )
+                            .child(
+                                Button::new("join")
+                                    .primary()
+                                    .label("Join")
+                                    .accessibility_label("Join device")
+                                    .disabled(self.field.read(c).value().trim().is_empty())
+                                    .on_click(c.listener(|s, _, w, c| s.join(w, c))),
+                            ),
+                    ),
+            );
+        if !self.peers.is_empty() {
+            let mut peers = v_flex().gap_1().child(
+                div()
+                    .text_xs()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(c.theme().muted_foreground)
+                    .child("Online devices"),
+            );
+            for (&id, peer) in &self.peers {
+                let target = peer.cursor.as_ref().filter(|cursor| {
+                    self.book.flag("notes", &cursor.note)
+                        && !self.book.flag("trash", &cursor.note)
+                        && cursor.resolve(&self.book).is_some()
+                });
+                peers = peers.child(
+                    h_flex()
+                        .gap_2()
+                        .min_h(px(36.))
+                        .child(Icon::new(Glyph::Laptop).small())
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .truncate()
+                                .text_sm()
+                                .child(peer.name.clone()),
+                        )
+                        .when(target.is_some(), |row| {
+                            row.child(
+                                Button::new(SharedString::from(id.to_string()))
+                                    .ghost()
+                                    .small()
+                                    .label("Go to note")
+                                    .accessibility_label(format!("Jump to {}", peer.name))
+                                    .on_click(
+                                        c.listener(move |s, _, w, c| s.jump_to_peer(id, w, c)),
+                                    ),
+                            )
+                        }),
+                );
+            }
+            body = body.child(peers);
+        }
+        v_flex()
             .child(
                 h_flex()
+                    .px_4()
+                    .h(px(48.))
                     .justify_between()
-                    .child(div().text_lg().font_weight(FontWeight::SEMIBOLD).child(
-                        if self.peers.is_empty() {
-                            "Pair a device"
-                        } else {
-                            "Devices"
-                        },
-                    ))
+                    .border_b_1()
+                    .border_color(c.theme().border)
+                    .child(
+                        div()
+                            .text_lg()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child("Devices"),
+                    )
                     .child(
                         tool("dismiss", "Close", Glyph::X)
                             .on_click(c.listener(|s, _, w, c| s.show(Panel::Editor, w, c))),
                     ),
             )
-            .children(self.peers.iter().filter_map(|(&id, peer)| {
-                let cursor = peer.cursor.as_ref()?;
-                if !self.book.flag("notes", &cursor.note)
-                    || self.book.flag("trash", &cursor.note)
-                    || cursor.resolve(&self.book).is_none()
-                {
-                    return None;
-                }
-                Some(
-                    Button::new(SharedString::from(id.to_string()))
-                        .ghost()
-                        .label(format!("Jump to {}", peer.name))
-                        .on_click(c.listener(move |s, _, w, c| s.jump_to_peer(id, w, c))),
-                )
-            }))
             .child(
                 div()
-                    .text_sm()
-                    .text_color(c.theme().muted_foreground)
-                    .child("Copy an invitation to your other desktop to sync both notebooks."),
-            )
-            .child(
-                Button::new("invite")
-                    .outline()
-                    .label("Copy invitation")
-                    .on_click(c.listener(|s, _, _, _| s.command(Command::Invite))),
-            )
-            .child(Input::new(&self.field).aria_label("Invitation"))
-            .child(
-                Button::new("join")
-                    .primary()
-                    .label("Join device")
-                    .on_click(c.listener(|s, _, w, c| s.join(w, c))),
+                    .id("pairing-options")
+                    .max_h(height - px(112.))
+                    .overflow_y_scroll()
+                    .child(body),
             )
             .child(
                 div()
+                    .px_4()
+                    .py_2()
+                    .bg(c.theme().muted.opacity(0.4))
+                    .border_t_1()
+                    .border_color(c.theme().border)
                     .text_xs()
                     .text_color(c.theme().muted_foreground)
                     .child(self.status.clone()),
@@ -305,7 +471,7 @@ impl State {
     }
 }
 impl Render for State {
-    fn render(&mut self, _: &mut Window, c: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, w: &mut Window, c: &mut Context<Self>) -> impl IntoElement {
         let toolbar = TitleBar::new().child(
             h_flex()
                 .w_full()
@@ -315,8 +481,9 @@ impl Render for State {
                     div()
                         .flex_1()
                         .truncate()
+                        .min_w_0()
                         .text_sm()
-                        .text_color(c.theme().muted_foreground)
+                        .font_weight(FontWeight::MEDIUM)
                         .child(title(&self.markdown.source).to_owned()),
                 )
                 .child(
@@ -327,6 +494,7 @@ impl Render for State {
                     tool("new", "New note", Glyph::Plus)
                         .on_click(c.listener(|s, _, w, c| s.create(w, c))),
                 )
+                .child(div().mx_1().w(px(1.)).h(px(14.)).bg(c.theme().border))
                 .child(
                     tool("devices", "Devices", Glyph::MonitorSmartphone)
                         .on_click(c.listener(|s, _, w, c| s.show(Panel::Devices, w, c))),
@@ -381,29 +549,51 @@ impl Render for State {
                     .overflow_hidden()
                     .flex_1()
                     .min_h_0()
-                    .px_6()
-                    .pt_5()
+                    .w_full()
+                    .max_w(px(800.))
+                    .mx_auto()
+                    .px(if w.viewport_size().width < px(520.) {
+                        px(12.)
+                    } else {
+                        px(36.)
+                    })
+                    .pt_6()
                     .child(editor)
                     .child(self.cursor_overlay()),
             )
             .child(
                 h_flex()
-                    .justify_between()
-                    .px_5()
-                    .pb_2()
+                    .gap_3()
+                    .items_center()
+                    .h(px(32.))
+                    .flex_shrink_0()
+                    .px_4()
+                    .border_t_1()
+                    .border_color(c.theme().border)
                     .text_xs()
                     .text_color(c.theme().muted_foreground)
-                    .child(self.save_error.as_ref().unwrap_or(&self.status).clone())
-                    .child(format!(
-                        "{} characters",
-                        self.markdown.source.chars().count()
-                    )),
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .truncate()
+                            .child(self.save_error.as_ref().unwrap_or(&self.status).clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_shrink_0()
+                            .font_features(FontFeatures(std::sync::Arc::new(vec![(
+                                "tnum".into(),
+                                1,
+                            )])))
+                            .child(character_count(&self.markdown.source)),
+                    ),
             );
         if self.panel != Panel::Editor {
             let content = if self.panel == Panel::Notes {
-                self.picker(c)
+                self.picker(w.viewport_size().height, c)
             } else {
-                self.devices(c)
+                self.devices(w.viewport_size().height, c)
             };
             root = root.child(
                 div()
@@ -417,14 +607,17 @@ impl Render for State {
                             .id("backdrop")
                             .absolute()
                             .inset_0()
-                            .bg(c.theme().background.opacity(0.55))
+                            .occlude()
+                            .bg(c.theme().background.opacity(0.68))
                             .on_click(c.listener(|s, _, w, c| s.show(Panel::Editor, w, c))),
                     )
                     .child(
                         div()
                             .relative()
-                            .w_4_5()
-                            .max_w(px(450.))
+                            .occlude()
+                            .overflow_hidden()
+                            .w(w.viewport_size().width - px(32.))
+                            .max_w(px(464.))
                             .rounded_xl()
                             .shadow_xl()
                             .border_1()
