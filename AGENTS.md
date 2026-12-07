@@ -49,7 +49,7 @@ and commands; this file covers the rules.
 - `mise run ios` generates the project and builds for the simulator without
   signing. `mise run android` builds a debug APK with Java 17; Gradle finds the
   SDK through `ANDROID_HOME` or `android/local.properties`.
-- The phone apps define their dark theme colours locally.
+- iOS inherits system tints and appearance. Android defines its dark theme colours locally.
 - `com.example.onemd` is a placeholder app ID.
 
 ## Code shape

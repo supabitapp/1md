@@ -9,7 +9,7 @@ struct NoteEditor: UIViewRepresentable {
         view.model = model
         view.delegate = context.coordinator
         view.accessibilityLabel = "Markdown note"
-        view.backgroundColor = UIColor(named: "LaunchBackground") ?? .systemBackground
+        view.backgroundColor = .systemBackground
         view.font = .preferredFont(forTextStyle: .body)
         view.adjustsFontForContentSizeCategory = true
         view.alwaysBounceVertical = true
@@ -141,8 +141,7 @@ final class NoteTextView: UITextView {
             if (1...6).contains(hashes), raw.dropFirst(hashes).first == " " {
                 let style: UIFont.TextStyle = hashes == 1 ? .largeTitle : hashes == 2 ? .title2 : .headline
                 let descriptor = UIFontDescriptor.preferredFontDescriptor(withTextStyle: style, compatibleWith: traitCollection)
-                let serif = descriptor.withDesign(.serif) ?? descriptor
-                let font = UIFont(descriptor: serif.withSymbolicTraits(.traitBold) ?? serif, size: 0)
+                let font = UIFont(descriptor: descriptor.withSymbolicTraits(.traitBold) ?? descriptor, size: 0)
                 let paragraph = NSMutableParagraphStyle()
                 paragraph.paragraphSpacing = font.pointSize * 0.28
                 textStorage.addAttributes([.font: font, .paragraphStyle: paragraph], range: line)

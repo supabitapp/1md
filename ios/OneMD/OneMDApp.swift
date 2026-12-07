@@ -50,11 +50,8 @@ private struct NotebookView: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityHint("Opens devices")
-                        .background(NotebookStyle.paper)
                         .overlay(alignment: .top) { Divider() }
                     }
-                    .toolbarBackground(NotebookStyle.paper, for: .navigationBar)
-                    .toolbarBackground(.visible, for: .navigationBar)
                     .navigationTitle("1md")
                     .navigationBarTitleDisplayMode(.inline)
                     .toolbar {
@@ -89,14 +86,19 @@ private struct NotebookView: View {
                         }
                     }
                     .sheet(item: $panel) { sheet in
-                        Group {
-                            switch sheet {
-                            case .notes: NotesSheet(model: model, notebook: notebook)
-                            case .devices: DevicesSheet(model: model, notebook: notebook)
+                        NavigationStack {
+                            Group {
+                                switch sheet {
+                                case .notes: NotesSheet(model: model, notebook: notebook)
+                                case .devices: DevicesSheet(model: model, notebook: notebook)
+                                }
+                            }
+                            .toolbar {
+                                ToolbarItem(placement: .confirmationAction) {
+                                    Button("Done") { panel = nil }
+                                }
                             }
                         }
-                        .presentationDragIndicator(.visible)
-                        .presentationBackground(NotebookStyle.paper)
                     }
             } else if let error = model.failure {
                 ContentUnavailableView {
@@ -106,7 +108,6 @@ private struct NotebookView: View {
                 } actions: {
                     Button("Try again", action: retry).buttonStyle(.bordered)
                 }
-                .background(NotebookStyle.paper)
             }
         }
     }
