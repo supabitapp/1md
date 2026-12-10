@@ -30,6 +30,11 @@ run = "cargo build --locked --release"
 description = "Everything CI runs"
 depends = ["lint", "build"]
 
+[tasks.macos]
+description = "Build the native Mac notebook"
+tools = { xcodegen = "2.48.0" }
+run = "./apple-editor/build.sh"
+
 [tasks.ios]
 description = "Build the iOS app for the simulator"
 tools = { xcodegen = "2.48.0" }

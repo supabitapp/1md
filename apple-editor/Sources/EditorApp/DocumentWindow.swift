@@ -3,20 +3,44 @@ import SwiftUI
 import MarkdownEditing
 
 private extension NSToolbarItem.Identifier {
+    static let notes = Self("NotebookNotes")
+    static let devices = Self("NotebookDevices")
     static let styles = Self("DocumentStyles")
     static let outline = Self("DocumentOutline")
 }
 
 @MainActor
 final class DocumentWindow: NSWindowController, NSToolbarDelegate {
-    private let editor: WritingView
+    let note: NoteDocument
+    let editor: WritingView
+    private let storage = NSTextStorage()
     private let bar: NSHostingView<FormatStrip>
     private let inspector: NSHostingView<DocumentOutline>
     private let split = NSSplitViewController()
     private let inspectorItem: NSSplitViewItem
 
-    init(window: NSWindow, scroll: NSScrollView, editor: WritingView) {
+    init(note: NoteDocument) {
+        self.note = note
+        let size = NSSize(width: 740, height: 680)
+        let window = NSWindow(contentRect: NSRect(origin: .zero, size: size),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
+        let scroll = NSScrollView(frame: NSRect(origin: .zero, size: size))
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        let container = NSTextContainer(size: NSSize(width: size.width, height: .greatestFiniteMagnitude))
+        let layout = EditorLayout()
+        storage.addLayoutManager(layout)
+        layout.addTextContainer(container)
+        let editor = WritingView(frame: scroll.bounds, textContainer: container)
         self.editor = editor
+        editor.minSize = .zero
+        editor.maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
+        editor.isVerticallyResizable = true
+        editor.isHorizontallyResizable = false
+        editor.autoresizingMask = [.width]
+        container.widthTracksTextView = true
+        scroll.documentView = editor
+        editor.setup(note)
         bar = NSHostingView(rootView: FormatStrip(apply: editor.apply))
         inspector = NSHostingView(rootView: DocumentOutline(headings: [], jump: editor.jump))
         let panel = NSViewController()
@@ -52,15 +76,31 @@ final class DocumentWindow: NSWindowController, NSToolbarDelegate {
         toolbar.delegate = self
         toolbar.displayMode = .iconOnly
         window.toolbar = toolbar
-        editor.documentChanged = { [weak self] in self?.updateOutline() }
+        editor.documentChanged = { [weak self] in
+            self?.updateTitle()
+            self?.updateOutline()
+        }
+        updateTitle()
+        window.center()
+        window.makeFirstResponder(editor)
     }
 
     required init?(coder: NSCoder) { nil }
 
-    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [.flexibleSpace, .styles, .outline] }
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { [.notes, .flexibleSpace, .styles, .outline, .devices] }
     func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { toolbarDefaultItemIdentifiers(toolbar) }
 
     func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier id: NSToolbarItem.Identifier, willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        if id == .notes || id == .devices {
+            let item = NSToolbarItem(itemIdentifier: id)
+            item.label = id == .notes ? "Find a note" : "Devices"
+            item.toolTip = item.label
+            item.image = NSImage(systemSymbolName: id == .notes ? "magnifyingglass" : "laptopcomputer.and.iphone", accessibilityDescription: item.label)
+            item.target = self
+            item.action = id == .notes ? #selector(findNote) : #selector(devices)
+            item.isBordered = true
+            return item
+        }
         guard id == .styles || id == .outline else { return nil }
         let item = NSToolbarItem(itemIdentifier: id)
         let styles = id == .styles
@@ -71,6 +111,42 @@ final class DocumentWindow: NSWindowController, NSToolbarDelegate {
         item.action = styles ? #selector(toggleFormatting) : #selector(toggleOutline)
         item.isBordered = true
         return item
+    }
+
+
+    private func updateTitle() {
+        let line = note.source.split(whereSeparator: \.isNewline).first?.trimmingCharacters(in: .whitespaces) ?? ""
+        let title = line.drop(while: { $0 == "#" }).trimmingCharacters(in: .whitespaces)
+        window?.title = title.isEmpty ? "Untitled" : String(title.prefix(80))
+    }
+
+    @objc func findNote() {
+        guard window?.attachedSheet == nil else { return }
+        note.listNotes("")
+        present(NotebookNotes(document: note) { [weak self] id in
+            self?.note.select(id)
+            self?.dismissPanel()
+        }) { [weak note] in note?.listNotes(nil) }
+    }
+
+    @objc func devices() { present(NotebookDevices(document: note)) }
+
+    private func present(_ view: some View, closed: @escaping () -> Void = {}) {
+        guard let window, window.attachedSheet == nil else { return }
+        note.finishInput()
+        let body = VStack(spacing: 0) {
+            view
+            Divider()
+            HStack { Spacer(); Button("Done") { [weak self] in self?.dismissPanel() }.keyboardShortcut(.cancelAction) }.padding(10)
+        }
+        let panel = NSPanel(contentViewController: NSHostingController(rootView: body))
+        window.beginSheet(panel) { _ in closed() }
+    }
+
+    private func dismissPanel() {
+        guard let window, let sheet = window.attachedSheet else { return }
+        window.endSheet(sheet)
+        window.makeFirstResponder(editor)
     }
 
     @objc func toggleFormatting() {

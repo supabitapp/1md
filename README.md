@@ -59,21 +59,30 @@ only restore), runs `mise run ci` on all three OSes, and uploads desktop renders
 On Linux, install the [GPUI Kit build dependencies](https://gpui-kit.com/docs/installation).
 Headless rendering also needs a Vulkan driver such as Mesa lavapipe.
 
-## Standalone Mac editor
+## Native Mac notebook
 
-Run `./apple-editor/run.sh apple-editor/Example.md` on macOS with Swift 6.2 or
-later and npm. The first build downloads the parser and rendering libraries.
-The app opens local UTF-8 Markdown files with native Open, Save, and Undo.
-Click a checkbox to toggle it. Click a rendered table, formula, or diagram to
-edit its source. Press ⌘⇧M to show the entire document's Markdown.
-Use **Formatting** in the title bar to show the formatting controls. **Document
-outline** opens a sidebar where you can jump to a heading.
+Run `./apple-editor/run.sh` to open the AppKit editor. It uses the same
+local notebook and paired devices as the GPUI desktop app. Close one Mac
+app before opening the other. Use **Devices** to pair with another Mac,
+iPhone, Windows, or Linux notebook. Local edits save while offline and
+sync over iroh when paired apps are connected again.
 
-The `MarkdownEditing` Swift package target supports macOS 14+ and iOS 18+.
-It maps selections and edits between the visible text and the Markdown using
-UTF-16 offsets. The AppKit editor and iPhone app share formatting commands
-and heading navigation. The standalone app saves to files. Run
-`swift test --package-path apple-editor` to check editing and range mapping.
+**File → New note** creates a synced note. **Find a note** switches between
+notes in the library. **Import Markdown** or opening a file in Finder adds
+its text to the notebook. Reopening that path selects the imported note.
+**Export Markdown** writes a snapshot to a file. Local file links and image
+paths sync as Markdown references.
+
+Click a checkbox to toggle it. Click a rendered table, formula, or diagram
+to edit its source. Press ⌘⇧M to show the entire document’s Markdown. Use
+**Formatting** in the title bar to show formatting controls and **Document
+outline** to navigate by heading.
+
+The `MarkdownEditing` Swift package shares Markdown commands and heading
+navigation with iPhone. Run `swift test --package-path apple-editor` for
+formatting and range-mapping tests. `mise run macos` builds the Mac app with
+the Rust notebook bridge. The build requires Xcode with Swift 6.2 or later
+and npm. To import the example, run `./apple-editor/run.sh apple-editor/Example.md`.
 
 ## Mobile
 

@@ -7,6 +7,7 @@ and commands; this file covers the rules.
 ## Layout
 
 - `src/` is the desktop UI, Rust on GPUI Kit. `crates/notebook/` handles storage, sync and presence for desktop and iOS.
+- `apple-editor/` contains the native macOS notebook and the Markdown editing package shared with iOS. Run `mise run macos` after changing the Mac app.
 - `ios/` is a SwiftUI app. XcodeGen generates the Xcode project from
   `ios/project.yml`; edit that file, never the generated `.xcodeproj` or
   `Info.plist`.
@@ -14,7 +15,7 @@ and commands; this file covers the rules.
 - Rust, Swift and Kotlin identifiers can't start with a digit, so the crate,
   the Xcode target and the Android package are `onemd` or `OneMD`. The binary
   and every name a person sees are `1md`.
-- `ios/bridge/` exposes the notebook to Swift through UniFFI. Keep the desktop and mobile UIs separate.
+- `ios/bridge/` exposes the notebook to both Apple apps through UniFFI. Keep the desktop and mobile UIs separate.
   Add shared code only when a feature needs the same logic on both clients.
 
 ## Checks

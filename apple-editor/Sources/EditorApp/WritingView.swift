@@ -16,7 +16,7 @@ final class WritingView: NSTextView, NSTextViewDelegate {
         if hasMarkedText() { unmarkText() }
         let selection = projection.sourceRange(selectedRange())
         guard let edit = command.edit(in: page.source, selection: selection) else { return }
-        note?.replace(edit.range, with: edit.text, selection: edit.selection, previous: selection)
+        note?.replace(edit.range, with: edit.text, selection: edit.selection)
         scrollRangeToVisible(selectedRange())
     }
 
@@ -25,7 +25,9 @@ final class WritingView: NSTextView, NSTextViewDelegate {
         if hasMarkedText() { unmarkText() }
         guard page.headings.contains(where: { $0.range == heading.range }) else { return }
         initialPresentation = false
-        render(selection: NSRange(location: heading.textStart, length: 0), force: true)
+        let selection = NSRange(location: heading.textStart, length: 0)
+        note?.moveSelection(selection)
+        render(selection: selection, force: true)
         scrollRangeToVisible(selectedRange())
     }
 
@@ -56,6 +58,7 @@ final class WritingView: NSTextView, NSTextViewDelegate {
 
     func setup(_ document: NoteDocument) {
         note = document
+        document.editor = self
         illustrations.didFinish = { [weak self] job, image in self?.updateIllustration(job, image: image) }
         delegate = self
         allowsUndo = false
@@ -111,10 +114,6 @@ final class WritingView: NSTextView, NSTextViewDelegate {
         if note != nil, !hasMarkedText() { render(selection: projection.sourceRange(selectedRange()), force: true) }
     }
 
-    func reloadIfNeeded(_ source: String) {
-        if !source.utf8.elementsEqual(page.source.utf8) { show(source, selection: NSRange(location: 0, length: 0)) }
-    }
-
     func show(_ source: String, selection: NSRange) {
         initialPresentation = false
         page = MarkdownPage(source)
@@ -152,13 +151,42 @@ final class WritingView: NSTextView, NSTextViewDelegate {
     }
 
     func textViewDidChangeSelection(_ notification: Notification) {
-        guard !rendering, !hasMarkedText(), !selectionRefresh else { return }
+        guard !rendering, !hasMarkedText(), string.utf8.elementsEqual(projection.text.utf8) else { return }
+        note?.moveSelection(projection.sourceRange(selectedRange()))
+        guard !selectionRefresh else { return }
         selectionRefresh = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             selectionRefresh = false
             guard !hasMarkedText(), string.utf8.elementsEqual(projection.text.utf8) else { return }
             render(selection: projection.sourceRange(selectedRange()))
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        guard !hasMarkedText(), let peers = note?.frame.peers, !peers.isEmpty,
+              let manager = layoutManager, let container = textContainer else { return }
+        let colors: [NSColor] = [.systemBlue, .systemOrange, .systemPurple, .systemGreen, .systemPink]
+        for peer in peers {
+            let source = peer.selection.range
+            guard NSMaxRange(source) <= page.source.utf16.count else { continue }
+            let range = projection.displayRange(source)
+            let color = colors[Int(peer.color) % colors.count]
+            if range.length > 0 {
+                let glyphs = manager.glyphRange(forCharacterRange: range, actualCharacterRange: nil)
+                color.withAlphaComponent(0.16).setFill()
+                manager.enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: NSRange(location: NSNotFound, length: 0), in: container) { rect, _ in
+                    rect.offsetBy(dx: self.textContainerOrigin.x, dy: self.textContainerOrigin.y).fill()
+                }
+            }
+            if let window {
+                let head = projection.displayed(Int(peer.selection.end))
+                let screen = firstRect(forCharacterRange: NSRange(location: head, length: 0), actualRange: nil)
+                var caret = convert(window.convertFromScreen(screen), from: nil)
+                caret.size.width = 2
+                if caret.height > 0, dirtyRect.intersects(caret) { color.setFill(); caret.fill() }
+            }
         }
     }
 
@@ -175,10 +203,12 @@ final class WritingView: NSTextView, NSTextViewDelegate {
                     case .task(let checked):
                         let selection = projection.sourceRange(selectedRange())
                         let range = NSRange(location: NSMaxRange(marker.original.range) - 2, length: 1)
-                        note?.replace(range, with: checked ? " " : "x", selection: selection, previous: selection)
+                        note?.replace(range, with: checked ? " " : "x", selection: selection)
                         return
                     case .table, .image, .rule, .formula, .diagram:
-                        render(selection: NSRange(location: marker.original.range.location, length: 0), force: true)
+                        let selection = NSRange(location: marker.original.range.location, length: 0)
+                        note?.moveSelection(selection)
+                        render(selection: selection, force: true)
                         return
                     default: break
                     }
@@ -204,17 +234,18 @@ final class WritingView: NSTextView, NSTextViewDelegate {
     }
 
     private func commitInput() {
+        defer { note?.finishComposition() }
         let hint = pendingRange
         pendingRange = nil
         if let edit = projection.edit(after: string, selection: selectedRange(), replacing: hint) {
-            note?.replace(edit.range, with: edit.text, selection: edit.selection, previous: edit.range)
+            note?.replace(edit.range, with: edit.text, selection: edit.selection)
         }
     }
 
     override func insertNewline(_ sender: Any?) {
         let caret = projection.sourceRange(selectedRange())
         if !sourceMode, !hasMarkedText(), let edit = page.continuingList(at: caret) {
-            note?.replace(edit.range, with: edit.text, selection: edit.selection, previous: caret)
+            note?.replace(edit.range, with: edit.text, selection: edit.selection)
         } else {
             super.insertNewline(sender)
         }

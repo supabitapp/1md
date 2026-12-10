@@ -10,10 +10,7 @@ output="$PWD/ios/Generated"
 mkdir -p "$output"
 sim_lib="$CARGO_TARGET_DIR/aarch64-apple-ios-sim/release/libonemd_mobile.a"
 lipo -create "$sim_lib" "$CARGO_TARGET_DIR/x86_64-apple-ios/release/libonemd_mobile.a" -output "$output/libonemd_mobile.a"
-cargo run --locked -p onemd-mobile --features cli --bin onemd-bindgen -- generate "$sim_lib" --language swift --no-format --out-dir "$output"
-mkdir -p "$output/Headers"
-mv "$output/onemd_mobileFFI.h" "$output/Headers/"
-mv "$output/onemd_mobileFFI.modulemap" "$output/Headers/module.modulemap"
+./ios/bridge/generate-swift.sh "$sim_lib" "$output"
 rm -rf "$output/Notebook.xcframework"
 xcodebuild -create-xcframework \
   -library "$CARGO_TARGET_DIR/aarch64-apple-ios/release/libonemd_mobile.a" -headers "$output/Headers" \

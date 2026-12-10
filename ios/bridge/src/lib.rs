@@ -304,6 +304,9 @@ impl Notebook {
 
     pub fn move_selection(&self, selection: Selection) {
         let mut s = self.session();
+        if s.selection.start != selection.start || s.selection.end != selection.end {
+            s.undo.reset();
+        }
         s.selection = selection;
         s.network.presence.publish(s.cursor());
     }
@@ -357,8 +360,13 @@ impl Notebook {
     }
 
     pub fn create(&self) -> EditorFrame {
+        self.import_markdown(String::new())
+    }
+
+    pub fn import_markdown(&self, text: String) -> EditorFrame {
         let mut s = self.session();
         let id = s.book.create();
+        s.book.edit(&id, "", &text, 0);
         s.open_note(id);
         s.save();
         s.frame()

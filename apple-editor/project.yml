@@ -1,0 +1,56 @@
+name: OneMDMac
+options:
+  deploymentTarget:
+    macOS: "14.0"
+packages:
+  OneMDEditor:
+    path: .
+settings:
+  base:
+    SWIFT_VERSION: 6.0
+    SWIFT_INCLUDE_PATHS: "$(SRCROOT)/.build/Notebook/Headers"
+    LIBRARY_SEARCH_PATHS: "$(SRCROOT)/.build/Notebook"
+    OTHER_LDFLAGS: "$(inherited) -lonemd_mobile -lresolv"
+targets:
+  OneMDMac:
+    type: application
+    platform: macOS
+    sources:
+      - Sources/EditorApp
+      - path: .build/Notebook/onemd_mobile.swift
+      - path: .build/Resources/Rendering
+        type: folder
+      - path: ../ios/OneMD/InvitationQR.swift
+    dependencies:
+      - package: OneMDEditor
+        product: MarkdownEditing
+      - sdk: Network.framework
+      - sdk: Security.framework
+      - sdk: SystemConfiguration.framework
+    settings:
+      base:
+        INFOPLIST_FILE: Info.plist
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.onemd.editor
+        PRODUCT_NAME: 1md
+        PRODUCT_MODULE_NAME: OneMDMac
+  OneMDMacTests:
+    type: bundle.unit-test
+    platform: macOS
+    sources: [Tests/NotebookTests]
+    dependencies:
+      - target: OneMDMac
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.example.onemd.editor.tests
+        TEST_HOST: "$(BUILT_PRODUCTS_DIR)/1md.app/Contents/MacOS/1md"
+        BUNDLE_LOADER: "$(TEST_HOST)"
+schemes:
+  OneMDMac:
+    build:
+      targets:
+        OneMDMac: all
+    test:
+      environmentVariables:
+        ONEMD_DATA_DIR: "$(TEMP_DIR)/test-host-notebook"
+      targets: [OneMDMacTests]
